@@ -1,0 +1,163 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 33% 10%; /* #0F1A26 */
+    --foreground: 207 68% 94%; /* #E6F0FA */
+
+    --card: 207 30% 17%; /* #162433 */
+    --card-foreground: 207 68% 94%;
+
+    --popover: 207 30% 17%;
+    --popover-foreground: 207 68% 94%;
+
+    --primary: 209 100% 36%; /* #005EB8 */
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 207 30% 17%;
+    --secondary-foreground: 207 68% 94%;
+
+    --muted: 207 26% 18%; /* #1C2E40 */
+    --muted-foreground: 207 24% 54%; /* #6F8CA5 */
+
+    --accent: 195 100% 47%; /* #00AEEF */
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 5 79% 56%; /* #EA4335 */
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 207 26% 18%;
+    --input: 207 26% 18%;
+    --ring: 195 100% 47%;
+
+    --radius: 0.5rem;
+
+    /* Custom tokens */
+    --surface: 207 30% 17%;
+    --surface-elevated: 207 26% 18%;
+    --surface-hover: 207 30% 22%; /* #21364D */
+    --sidebar-bg: 210 40% 9%; /* #0C1622 */
+
+    --text-primary: 207 68% 94%;
+    --text-secondary: 207 32% 76%; /* #A9C3D9 */
+    --text-muted: 207 24% 54%;
+    --text-disabled: 207 22% 38%; /* #4B6378 */
+
+    --risk-low: 145 65% 34%; /* #1E8E3E */
+    --risk-medium: 41 95% 49%; /* #F9AB00 */
+    --risk-high: 5 79% 56%; /* #EA4335 */
+    --risk-critical: 2 80% 39%; /* #B31412 */
+
+    --accent-blue: 195 100% 47%;
+    --accent-blue-light: 215 100% 69%; /* #5FA8FF */
+
+    --sidebar-background: 210 40% 9%;
+    --sidebar-foreground: 207 68% 94%;
+    --sidebar-primary: 195 100% 47%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 207 30% 17%;
+    --sidebar-accent-foreground: 207 68% 94%;
+    --sidebar-border: 207 26% 18%;
+    --sidebar-ring: 195 100% 47%;
+  }
+
+  /* Light theme */
+  .light {
+    --background: 210 20% 98%; /* #F5F7FA */
+    --foreground: 207 60% 15%; /* #1A2B3C */
+
+    --card: 0 0% 100%; /* #FFFFFF */
+    --card-foreground: 207 60% 15%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 207 60% 15%;
+
+    --primary: 209 100% 36%; /* #005EB8 - Barclays Blue */
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 210 20% 96%; /* #EEF2F6 */
+    --secondary-foreground: 207 60% 15%;
+
+    --muted: 210 20% 94%; /* #E5E9EF */
+    --muted-foreground: 207 20% 45%; /* #6B7C8D */
+
+    --accent: 195 100% 47%; /* #00AEEF - Barclays Cyan */
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 5 79% 56%; /* #EA4335 */
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 210 20% 88%; /* #D5DAE0 */
+    --input: 210 20% 88%;
+    --ring: 195 100% 47%;
+
+    /* Custom tokens */
+    --surface: 210 20% 96%;
+    --surface-elevated: 0 0% 100%;
+    --surface-hover: 210 20% 92%; /* #E0E4E9 */
+    --sidebar-bg: 210 20% 96%;
+
+    --text-primary: 207 60% 15%;
+    --text-secondary: 207 25% 40%; /* #5A6B7A */
+    --text-muted: 207 20% 45%;
+    --text-disabled: 207 20% 70%; /* #AAB3BE */
+
+    --risk-low: 145 65% 34%;
+    --risk-medium: 41 95% 49%;
+    --risk-high: 5 79% 56%;
+    --risk-critical: 2 80% 39%;
+
+    --accent-blue: 195 100% 47%;
+    --accent-blue-light: 215 100% 69%;
+
+    --sidebar-background: 210 20% 96%;
+    --sidebar-foreground: 207 60% 15%;
+    --sidebar-primary: 195 100% 47%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 210 20% 94%;
+    --sidebar-accent-foreground: 207 60% 15%;
+    --sidebar-border: 210 20% 88%;
+    --sidebar-ring: 195 100% 47%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+
+  h1 {
+    @apply text-[28px] font-semibold tracking-tight;
+  }
+  h2 {
+    @apply text-[22px] font-semibold tracking-tight;
+  }
+  h3 {
+    @apply text-[18px] font-medium;
+  }
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: hsl(var(--background));
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--muted));
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--surface-hover));
+}

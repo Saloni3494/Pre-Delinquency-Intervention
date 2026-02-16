@@ -1,0 +1,35 @@
+.venv
+
+backend/__pycache__/
+backend/models/
+
+backend/serving/__pycache__/
+backend/serving/mlruns
+
+__pycache__/
+
+# Large files
+*.json
+*.db
+feature_repo/data/
+backend/pre_delinquency_feature_store/data/
+
+
+# Large data files
+*.json
+*.db
+*.sqlite
+*.sqlite3
+
+# Feature store data
+backend/pre_delinquency_feature_store/data/
+backend/pre_delinquency_feature_store/feature_repo/data/
+
+# ML artifacts
+mlruns/
+*.pkl
+*.h5
+*.pt
+
+# Virtual env
+.venv/
