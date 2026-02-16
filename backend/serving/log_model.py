@@ -1,7 +1,7 @@
 import mlflow
 import mlflow.pyfunc
 import os
-from backend.hybrid_wrapper import HybridDelinquencyModel
+from hybrid_wrapper import HybridDelinquencyModel
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
