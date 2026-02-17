@@ -36,27 +36,51 @@ producer = KafkaProducer(
 
 import requests
 
+# FastAPI endpoints
+FASTAPI_URL = "http://127.0.0.1:8000"
+
 for message in consumer:
     event = message.value
     customer_id = event["customer_id"]
 
     print("Transaction received:", event)
 
-    # Call FastAPI inference endpoint
-    response = requests.get(
-        f"http://127.0.0.1:8000/predict/{customer_id}"
-    )
+    # Call FastAPI inference endpoint first to get the risk score
+    try:
+        response = requests.get(
+            f"{FASTAPI_URL}/predict/{customer_id}"
+        )
+        result = response.json()
+        print("Risk Result:", result)
 
-    result = response.json()
+        # Add risk score to event
+        event["risk_score"] = result.get("risk_score", 0.5)
+        event["risk_band"] = result.get("risk_band", "LOW")
+        
+        # Determine change in risk score (simulated)
+        event["change"] = f"{'+' if event['risk_score'] > 0.5 else '-'}{abs(event['risk_score'] - 0.5):.2f}"
+        
+        # Push transaction to FastAPI for real-time monitoring AFTER adding risk score
+        try:
+            requests.post(f"{FASTAPI_URL}/ingest/transaction", json=event)
+        except Exception as e:
+            print(f"Error pushing transaction to FastAPI: {e}")
 
-    print("Risk Result:", result)
+        if result.get("risk_band") == "HIGH":
+            alert = {
+                "customer_id": customer_id,
+                "risk_score": result.get("risk_score", 0.5),
+                "risk_band": result.get("risk_band", "HIGH"),
+                "intervention": "Immediate intervention required"
+            }
 
-    if result["risk_band"] == "HIGH":
-        alert = {
-            "customer_id": customer_id,
-            "risk_score": result["risk_score"],
-            "intervention": "Immediate intervention required"
-        }
+            # Push alert to FastAPI for real-time monitoring
+            try:
+                requests.post(f"{FASTAPI_URL}/ingest/alert", json=alert)
+            except Exception as e:
+                print(f"Error pushing alert to FastAPI: {e}")
 
-        producer.send("pre_delinquency.risk_alerts", alert)
-        print("🚨 Alert Sent:", alert)
+            producer.send("pre_delinquency.risk_alerts", alert)
+            print("🚨 Alert Sent:", alert)
+    except Exception as e:
+        print(f"Error calling prediction endpoint: {e}")
