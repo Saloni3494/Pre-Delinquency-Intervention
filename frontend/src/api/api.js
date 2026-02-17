@@ -74,3 +74,9 @@ export const createAlertStream = (onMessage, onError) => {
   
   return eventSource;
 };
+
+// Fetch customer details by customer ID
+export const fetchCustomerDetails = async (customerId) => {
+  const res = await axios.get(`${BASE_URL}/customer/${customerId}`);
+  return res.data;
+};

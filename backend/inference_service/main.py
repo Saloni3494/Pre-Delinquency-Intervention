@@ -406,3 +406,166 @@ def get_stream():
         "credit_utilization_spike": random.uniform(0,1),
         "timestamp": time.time()
     }
+
+
+@app.get("/customer/{customer_id}")
+def get_customer_details(customer_id: str):
+    """Get comprehensive customer details including profile, risk score, and recent transactions"""
+    
+    # Fetch customer features from Feast
+    features_dict, sequence = fetch_customer_features(customer_id)
+    
+    if not sequence and not features_dict.get("age"):
+        return {"error": "Customer not found"}
+    
+    # Get prediction for risk score
+    try:
+        prediction_result = predict_customer(customer_id)
+        if isinstance(prediction_result, dict) and "error" in prediction_result:
+            risk_score = 0.5
+            risk_band = "UNKNOWN"
+            default_probability = 50.0
+        else:
+            risk_score = prediction_result.get("predicted_risk_score", prediction_result.get("risk_score", 0.5))
+            risk_band = prediction_result.get("risk_band", "LOW")
+            # If default_probability is not provided by the model, calculate it from risk_score
+            raw_default_prob = prediction_result.get("default_probability", prediction_result.get("prob_default"))
+            if raw_default_prob is not None:
+                # Convert to percentage (0-100) if it's on 0-1 scale
+                default_probability = raw_default_prob * 100 if raw_default_prob < 1 else raw_default_prob
+            else:
+                # Use risk_score as a proxy for default probability (convert to percentage)
+                default_probability = risk_score * 100 if risk_score < 1 else risk_score
+    except Exception as e:
+        print(f"Error getting prediction: {e}")
+        risk_score = 0.5
+        risk_band = "UNKNOWN"
+        default_probability = 50.0
+    
+    # Get recent transactions for this customer
+    customer_transactions = [
+        txn for txn in transactions_store 
+        if txn.get("customer_id") == customer_id
+    ][:20]
+    
+    # Format transactions
+    formatted_transactions = []
+    for txn in customer_transactions:
+        event = "Normal transaction"
+        if txn.get("atm_withdrawal", 0) > 3:
+            event = "ATM withdrawal spike"
+        elif txn.get("upi_lending_txn", 0) > 1:
+            event = "UPI to lending app"
+        elif txn.get("balance_change", 0) < -5000:
+            event = "Savings balance drop"
+        elif txn.get("credit_utilization_spike", 0) > 0.7:
+            event = "Credit utilization spike"
+        
+        txn_time = txn.get("timestamp", time.time())
+        time_ago = int(time.time() - txn_time)
+        time_ago_str = f"{time_ago}s ago" if time_ago < 60 else f"{time_ago//60}m ago"
+        
+        formatted_transactions.append({
+            "event": event,
+            "timestamp": time_ago_str,
+            "risk_score": txn.get("risk_score", 0.5),
+            "balance_change": txn.get("balance_change", 0),
+            "atm_withdrawal": txn.get("atm_withdrawal", 0),
+            "upi_lending_txn": txn.get("upi_lending_txn", 0),
+        })
+    
+    # Build customer profile
+    customer_profile = {
+        "customer_id": customer_id,
+        "age": features_dict.get("age", [0])[0],
+        "gender": features_dict.get("gender", ["Unknown"])[0],
+        "region": features_dict.get("region", ["Unknown"])[0],
+        "income_group": features_dict.get("income_group", ["Unknown"])[0],
+        "employment_type": features_dict.get("employment_type", ["Unknown"])[0],
+        "loan_type": features_dict.get("loan_type", ["Unknown"])[0],
+        "relationship_manager_flag": features_dict.get("relationship_manager_flag", [False])[0],
+        "income": features_dict.get("income", [0])[0],
+        "loan_amount": features_dict.get("loan_amount", [0])[0],
+        "emi_amount": features_dict.get("emi_amount", [0])[0],
+        "emi_to_income_ratio": features_dict.get("emi_to_income_ratio", [0])[0],
+        "loan_to_income_ratio": features_dict.get("loan_to_income_ratio", [0])[0],
+        "liquidity_buffer": features_dict.get("liquidity_buffer", [0])[0],
+        "credit_utilization": features_dict.get("credit_utilization", [0])[0],
+        "days_to_next_emi": features_dict.get("days_to_next_emi", [0])[0],
+    }
+    
+    # Calculate stress signals from sequence data
+    stress_signals = []
+    if sequence:
+        recent_days = sequence[-14:]
+        
+        salary_delays = sum(1 for day in recent_days if day.get("salary_credit_flag") == 0)
+        if salary_delays > 3:
+            stress_signals.append({
+                "type": "Salary timing shift",
+                "current_value": f"Delayed +{salary_delays} days",
+                "risk_impact": "+0.18",
+                "contribution": 60
+            })
+        
+        if len(sequence) >= 30:
+            old_balance = sum(day.get("balance", 0) for day in sequence[:15]) / 15
+            new_balance = sum(day.get("balance", 0) for day in sequence[-15:]) / 15
+            if old_balance > 0:
+                savings_change = ((new_balance - old_balance) / old_balance) * 100
+                if savings_change < -20:
+                    stress_signals.append({
+                        "type": "% Savings decline",
+                        "current_value": f"{savings_change:.0f}% in 30 days",
+                        "risk_impact": "+0.15",
+                        "contribution": 50
+                    })
+        
+        failed_debits = sum(day.get("debit_fail", 0) for day in recent_days)
+        if failed_debits > 0:
+            stress_signals.append({
+                "type": "Failed debit attempts",
+                "current_value": f"{failed_debits} in last 14 days",
+                "risk_impact": "+0.14",
+                "contribution": 45
+            })
+        
+        lending_txns = sum(day.get("upi_lending_txn", 0) for day in recent_days)
+        if lending_txns > 5:
+            stress_signals.append({
+                "type": "Lending app usage",
+                "current_value": f"{lending_txns} transactions",
+                "risk_impact": "+0.10",
+                "contribution": 35
+            })
+    
+    # Calculate risk history (simulated from sequence)
+    risk_history = []
+    if sequence and len(sequence) >= 30:
+        for i in range(4):
+            day_idx = len(sequence) - 1 - (i * 10)
+            if day_idx >= 0:
+                base_score = 0.4 + (i * 0.08)
+                risk_history.append({
+                    "days_ago": i * 10,
+                    "score": round(base_score, 2),
+                    "band": "Medium" if base_score < 0.6 else "High"
+                })
+    
+    risk_history.insert(0, {
+        "days_ago": 0,
+        "score": risk_score,
+        "band": risk_band
+    })
+    
+    return {
+        "customer_profile": customer_profile,
+        "risk_score": risk_score,
+        "risk_band": risk_band,
+        "default_probability": default_probability * 100 if default_probability < 1 else default_probability,
+        "days_to_next_emi": features_dict.get("days_to_next_emi", [15])[0],
+        "stress_signals": stress_signals,
+        "risk_history": risk_history,
+        "recent_transactions": formatted_transactions,
+        "total_transactions": len(customer_transactions)
+    }
