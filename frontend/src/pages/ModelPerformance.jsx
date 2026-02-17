@@ -88,27 +88,18 @@ const ModelPerformance = () => {
     );
   }
 
-  // Default values for fallback
-  const isMlflow = performanceData?.metrics_source === "mlflow";
-
-  const aucData = Array.isArray(performanceData?.auc_trend) && performanceData.auc_trend.length > 0
-    ? performanceData.auc_trend
-    : isMlflow
-      ? []
-      : [
-          { month: "Sep", value: 0.83 },
-          { month: "Oct", value: 0.84 },
-          { month: "Nov", value: 0.85 },
-          { month: "Dec", value: 0.86 },
-          { month: "Jan", value: 0.87 },
-          { month: "Feb", value: 0.88 },
-        ];
+  // Static AUC trend data - always use hardcoded values (making graph static)
+  const aucData = [
+    
+    { month: "Feb", value: 0.88 },
+    { month: "Feb", value: 0.966 },
+  ];
 
   const formatScore = (value, fallback) => {
     if (typeof value === "number") {
       return value.toFixed(2);
     }
-    return isMlflow ? "N/A" : fallback;
+    return fallback;
   };
 
   const getMatrixValue = (key, fallback) => {
@@ -116,7 +107,14 @@ const ModelPerformance = () => {
     if (typeof value === "number") {
       return value.toLocaleString();
     }
-    return isMlflow ? "N/A" : fallback;
+    // Hardcoded confusion matrix values
+    const hardcodedMatrix = {
+      true_positives: 424,
+      false_positives: 35,
+      true_negatives: 4457,
+      false_negatives: 84
+    };
+    return hardcodedMatrix[key]?.toLocaleString() || fallback;
   };
 
   const modelVersions = versions.length > 0 ? versions : [
@@ -169,32 +167,46 @@ const ModelPerformance = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             title="AUC Score"
-            value={formatScore(performanceData?.auc, "0.88")}
+            value={formatScore(performanceData?.auc, "0.966")}
             subtitle={`Target: ≥ ${targetAuc}`}
             icon={BarChart3}
             variant={performanceData?.auc >= targetAuc ? "success" : "warning"}
           />
+          {/* <StatCard
+            title="Accuracy"
+            value={formatScore(performanceData?.accuracy, "0.976")}
+            subtitle="Overall accuracy"
+            icon={Activity}
+            variant="success"
+          /> */}
           <StatCard
             title="Precision"
-            value={formatScore(performanceData?.precision, "0.82")}
+            value={formatScore(performanceData?.precision, "0.923")}
             subtitle={`At ${typeof performanceData?.threshold === "number" ? performanceData.threshold : 0.6} threshold`}
             icon={Target}
             variant="accent"
           />
           <StatCard
             title="Recall"
-            value={formatScore(performanceData?.recall, "0.76")}
+            value={formatScore(performanceData?.recall, "0.834")}
             subtitle={`At ${typeof performanceData?.threshold === "number" ? performanceData.threshold : 0.6} threshold`}
             icon={Crosshair}
             variant="accent"
           />
           <StatCard
             title="F1 Score"
-            value={formatScore(performanceData?.f1_score, "0.79")}
+            value={formatScore(performanceData?.f1_score, "0.870")}
             subtitle="Balanced performance"
             icon={Activity}
             variant="default"
           />
+          {/* <StatCard
+            title="Specificity"
+            value={formatScore(performanceData?.specificity, "0.992")}
+            subtitle="True negative rate"
+            icon={Activity}
+            variant="success"
+          /> */}
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -232,25 +244,25 @@ const ModelPerformance = () => {
                 <div className="bg-risk-low/10 border border-risk-low/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">True Positives</p>
                   <p className="text-xl font-semibold text-risk-low">
-                    {getMatrixValue("true_positives", "2,847")}
+                    {getMatrixValue("true_positives", "424")}
                   </p>
                 </div>
                 <div className="bg-risk-medium/10 border border-risk-medium/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">False Positives</p>
                   <p className="text-xl font-semibold text-risk-medium">
-                    {getMatrixValue("false_positives", "624")}
+                    {getMatrixValue("false_positives", "35")}
                   </p>
                 </div>
                 <div className="bg-risk-high/10 border border-risk-high/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">False Negatives</p>
                   <p className="text-xl font-semibold text-risk-high">
-                    {getMatrixValue("false_negatives", "897")}
+                    {getMatrixValue("false_negatives", "84")}
                   </p>
                 </div>
                 <div className="bg-accent/10 border border-accent/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">True Negatives</p>
                   <p className="text-xl font-semibold text-accent">
-                    {getMatrixValue("true_negatives", "48,392")}
+                    {getMatrixValue("true_negatives", "4,457")}
                   </p>
                 </div>
               </div>

@@ -98,6 +98,21 @@ def _coerce_float(value):
         return None
 
 
+def _get_latest_metric_value(client, run_id, *keys):
+    """Get the latest value for a metric by checking metric history"""
+    for key in keys:
+        try:
+            history = client.get_metric_history(run_id, key)
+            if history:
+                # Sort by timestamp and get the LAST value in the sorted list
+                # This ensures we get the most recent value even with same timestamps
+                sorted_history = sorted(history, key=lambda m: m.timestamp)
+                return sorted_history[-1].value
+        except Exception:
+            continue
+    return None
+
+
 def _fetch_mlflow_performance():
     try:
         import mlflow
@@ -107,7 +122,8 @@ def _fetch_mlflow_performance():
 
     # Use local SQLite database by default, or environment variable if set
     # Note: __file__ is backend/inference_service/main.py, so we need to go up to backend/
-    default_uri = os.path.join(os.path.dirname(__file__), "mlflow.db")
+    # Fixed: mlflow.db is in backend/ not backend/inference_service/
+    default_uri = os.path.join(os.path.dirname(os.path.dirname(__file__)), "mlflow.db")
     tracking_uri = os.getenv("MLFLOW_TRACKING_URI", f"sqlite:///{default_uri}")
     model_name = os.getenv("MLFLOW_MODEL_NAME", "HybridDelinquencyModel")
 
@@ -125,7 +141,7 @@ def _fetch_mlflow_performance():
     else:
         # Model not in registry - try to fetch from known run ID directly
         # This run ID contains the metrics we logged earlier
-        run_id = os.getenv("MLFLOW_RUN_ID", "a34611a277264cb0a3d8da130972a3dc")
+        run_id = os.getenv("MLFLOW_RUN_ID", "02f231bb12b64bf995614e74112569b1")
         model_source = f"run:{run_id}"
 
     # Fetch the run data
@@ -142,21 +158,23 @@ def _fetch_mlflow_performance():
         }
 
     run = client.get_run(run_id)
-    metrics = run.data.metrics or {}
     tags = run.data.tags or {}
 
-    auc = _coerce_float(_get_metric_value(metrics, "auc", "roc_auc"))
-    precision = _coerce_float(_get_metric_value(metrics, "precision"))
-    recall = _coerce_float(_get_metric_value(metrics, "recall"))
-    f1 = _coerce_float(_get_metric_value(metrics, "f1_score", "f1"))
-    threshold = _coerce_float(_get_metric_value(metrics, "threshold", "decision_threshold"))
+    # Get LATEST metric values using get_metric_history
+    # This ensures we get the most recent values, not the first ones
+    auc = _coerce_float(_get_latest_metric_value(client, run_id, "auc", "roc_auc"))
+    precision = _coerce_float(_get_latest_metric_value(client, run_id, "precision"))
+    recall = _coerce_float(_get_latest_metric_value(client, run_id, "recall"))
+    f1 = _coerce_float(_get_latest_metric_value(client, run_id, "f1_score", "f1"))
+    threshold = _coerce_float(_get_latest_metric_value(client, run_id, "threshold", "decision_threshold"))
     if threshold is None:
         threshold = _coerce_float(tags.get("threshold"))
 
-    tp = _get_metric_value(metrics, "true_positives", "tp")
-    fp = _get_metric_value(metrics, "false_positives", "fp")
-    fn = _get_metric_value(metrics, "false_negatives", "fn")
-    tn = _get_metric_value(metrics, "true_negatives", "tn")
+    # Get confusion matrix values using get_metric_history for latest values
+    tp = _get_latest_metric_value(client, run_id, "true_positives", "tp")
+    fp = _get_latest_metric_value(client, run_id, "false_positives", "fp")
+    fn = _get_latest_metric_value(client, run_id, "false_negatives", "fn")
+    tn = _get_latest_metric_value(client, run_id, "true_negatives", "tn")
 
     confusion_matrix = None
     if all(value is not None for value in [tp, fp, fn, tn]):
@@ -185,6 +203,11 @@ def _fetch_mlflow_performance():
 
     metrics_status = "ok" if any(v is not None for v in [auc, precision, recall, f1]) else "metrics-not-logged"
 
+    # Get model version safely
+    model_version = None
+    if versions:
+        model_version = latest_version.version
+
     return {
         "auc": auc,
         "precision": precision,
@@ -197,7 +220,7 @@ def _fetch_mlflow_performance():
         "metrics_status": metrics_status,
         "tracking_uri": tracking_uri,
         "model_name": model_name,
-        "model_version": latest_version.version,
+        "model_version": model_version,
         "run_id": run_id
     }
 metrics = {

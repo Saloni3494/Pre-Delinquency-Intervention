@@ -1,0 +1,22 @@
+Classification Report
+==================================================
+
+Confusion Matrix:
+                  Predicted
+                  Neg    Pos
+Actual Neg        4457     35
+Actual Pos          84    424
+
+Metrics:
+  Accuracy:  0.9762
+  Precision: 0.9237
+  Recall:    0.8346
+  F1 Score:  0.8769
+  Specificity: 0.9922
+
+Data Summary:
+  Total Samples: 5000
+  Actual Positives: 508
+  Actual Negatives: 4492
+  Predicted Positives: 459
+  Predicted Negatives: 4541
