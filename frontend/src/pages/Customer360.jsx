@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import html2canvas from "html2canvas";
+import { jsPDF } from "jspdf";
 import DashboardLayout from "@/components/DashboardLayout";
 import { StatCard, RiskBadge, SectionCard } from "@/components/DashboardComponents";
 import { fetchCustomerDetails, createTransactionStream } from "@/api/api";
@@ -85,12 +87,586 @@ function Customer360() {
     return `₹${value.toLocaleString('en-IN')}`;
   };
 
+  const escapeHtml = (value) => {
+    if (value === null || value === undefined) return "";
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  };
+
   // Get risk level for styling
   const getRiskLevel = (score) => {
     if (score >= 0.8) return "critical";
     if (score >= 0.6) return "high";
     if (score >= 0.3) return "medium";
     return "low";
+  };
+
+  const getReportCss = (scoped = false) => {
+    if (scoped) {
+      return `
+        .pdf-report-root {
+          font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+          color: #0b1f2a;
+          background: #f7fafc;
+        }
+        .pdf-report-root * { box-sizing: border-box; }
+        .pdf-report-root .page {
+          max-width: 980px;
+          margin: 24px auto;
+          background: #ffffff;
+          border: 1px solid #d7e1e8;
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        }
+        .pdf-report-root header {
+          padding: 28px 40px;
+          background: linear-gradient(135deg, #00395d, #00527a);
+          color: #ffffff;
+        }
+        .pdf-report-root header .eyebrow {
+          text-transform: uppercase;
+          letter-spacing: 0.2em;
+          font-size: 11px;
+          color: rgba(255, 255, 255, 0.7);
+        }
+        .pdf-report-root header h1 {
+          margin: 8px 0 0;
+          font-size: 26px;
+          letter-spacing: 0.02em;
+        }
+        .pdf-report-root header .meta {
+          margin-top: 12px;
+          font-size: 13px;
+          color: rgba(255, 255, 255, 0.8);
+        }
+        .pdf-report-root .section {
+          padding: 24px 40px;
+          border-top: 1px solid #d7e1e8;
+        }
+        .pdf-report-root .section h2 {
+          font-size: 16px;
+          text-transform: uppercase;
+          letter-spacing: 0.12em;
+          margin: 0 0 16px;
+          color: #00395d;
+        }
+        .pdf-report-root .kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+          gap: 16px;
+        }
+        .pdf-report-root .kpi {
+          border: 1px solid #d7e1e8;
+          border-radius: 12px;
+          padding: 16px;
+          background: #e6f1f7;
+        }
+        .pdf-report-root .kpi .label {
+          font-size: 11px;
+          letter-spacing: 0.12em;
+          text-transform: uppercase;
+          color: #4b6575;
+        }
+        .pdf-report-root .kpi .value {
+          font-size: 20px;
+          font-weight: 600;
+          margin-top: 6px;
+          color: #0b1f2a;
+        }
+        .pdf-report-root .pill {
+          display: inline-block;
+          padding: 4px 12px;
+          border-radius: 999px;
+          font-size: 12px;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
+          color: #ffffff;
+        }
+        .pdf-report-root .pill.high { background: #c81e1e; }
+        .pdf-report-root .pill.medium { background: #b45309; }
+        .pdf-report-root .pill.low { background: #15803d; }
+        .pdf-report-root .grid-2 {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+          gap: 16px;
+        }
+        .pdf-report-root .card {
+          border: 1px solid #d7e1e8;
+          border-radius: 12px;
+          padding: 16px;
+          background: #ffffff;
+        }
+        .pdf-report-root .card h3 {
+          margin: 0 0 12px;
+          font-size: 14px;
+          color: #00395d;
+        }
+        .pdf-report-root .row {
+          display: flex;
+          justify-content: space-between;
+          margin-bottom: 8px;
+          font-size: 13px;
+          color: #4b6575;
+        }
+        .pdf-report-root .row span:last-child {
+          color: #0b1f2a;
+          font-weight: 600;
+        }
+        .pdf-report-root table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 13px;
+        }
+        .pdf-report-root th, .pdf-report-root td {
+          padding: 10px 12px;
+          border-bottom: 1px solid #d7e1e8;
+          text-align: left;
+        }
+        .pdf-report-root th {
+          text-transform: uppercase;
+          font-size: 11px;
+          letter-spacing: 0.12em;
+          color: #4b6575;
+          background: #f2f6f8;
+        }
+        .pdf-report-root .note {
+          background: #f9fbfc;
+          border: 1px dashed #d7e1e8;
+          border-radius: 10px;
+          padding: 12px 16px;
+          color: #4b6575;
+          font-size: 12px;
+        }
+        .pdf-report-root .footer {
+          padding: 18px 40px 28px;
+          color: #4b6575;
+          font-size: 11px;
+          border-top: 1px solid #d7e1e8;
+        }
+      `;
+    }
+
+    return `
+      :root {
+        --barclays-blue: #00395d;
+        --barclays-teal: #00a4a6;
+        --barclays-sky: #e6f1f7;
+        --ink: #0b1f2a;
+        --muted: #4b6575;
+        --border: #d7e1e8;
+        --risk-high: #c81e1e;
+        --risk-medium: #b45309;
+        --risk-low: #15803d;
+      }
+      * { box-sizing: border-box; }
+      body {
+        font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+        margin: 0;
+        color: var(--ink);
+        background: #f7fafc;
+      }
+      .page {
+        max-width: 980px;
+        margin: 24px auto;
+        background: #ffffff;
+        border: 1px solid var(--border);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+      }
+      header {
+        padding: 28px 40px;
+        background: linear-gradient(135deg, var(--barclays-blue), #00527a);
+        color: #ffffff;
+      }
+      header .eyebrow {
+        text-transform: uppercase;
+        letter-spacing: 0.2em;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.7);
+      }
+      header h1 {
+        margin: 8px 0 0;
+        font-size: 26px;
+        letter-spacing: 0.02em;
+      }
+      header .meta {
+        margin-top: 12px;
+        font-size: 13px;
+        color: rgba(255, 255, 255, 0.8);
+      }
+      .section {
+        padding: 24px 40px;
+        border-top: 1px solid var(--border);
+      }
+      .section h2 {
+        font-size: 16px;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        margin: 0 0 16px;
+        color: var(--barclays-blue);
+      }
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 16px;
+      }
+      .kpi {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+        background: var(--barclays-sky);
+      }
+      .kpi .label {
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .kpi .value {
+        font-size: 20px;
+        font-weight: 600;
+        margin-top: 6px;
+        color: var(--ink);
+      }
+      .pill {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+      .pill.high { background: var(--risk-high); }
+      .pill.medium { background: var(--risk-medium); }
+      .pill.low { background: var(--risk-low); }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 16px;
+      }
+      .card {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+        background: #ffffff;
+      }
+      .card h3 {
+        margin: 0 0 12px;
+        font-size: 14px;
+        color: var(--barclays-blue);
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 8px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .row span:last-child {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      th, td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        text-align: left;
+      }
+      th {
+        text-transform: uppercase;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--muted);
+        background: #f2f6f8;
+      }
+      .note {
+        background: #f9fbfc;
+        border: 1px dashed var(--border);
+        border-radius: 10px;
+        padding: 12px 16px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .footer {
+        padding: 18px 40px 28px;
+        color: var(--muted);
+        font-size: 11px;
+        border-top: 1px solid var(--border);
+      }
+      @media print {
+        body { background: #ffffff; }
+        .page { box-shadow: none; margin: 0; border: none; }
+      }
+    `;
+  };
+
+  const buildReportBody = (payload) => {
+    const {
+      customer_profile,
+      risk_score,
+      risk_band,
+      default_probability,
+      days_to_next_emi,
+      stress_signals,
+      risk_history
+    } = payload;
+
+    const reportDate = new Date();
+    const reportDateStr = reportDate.toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+
+    const nextEmiDate = new Date();
+    nextEmiDate.setDate(nextEmiDate.getDate() + (days_to_next_emi || 15));
+    const nextEmiDateStr = nextEmiDate.toLocaleDateString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric"
+    });
+
+    const riskLabel = risk_band || "MODERATE";
+    const riskScoreStr = risk_score?.toFixed(2) || "N/A";
+    const defaultProbStr = default_probability?.toFixed(1) || "0";
+    const accountAge = "4.2 years";
+
+    const stressRows = (stress_signals || [])
+      .map((signal) => {
+        return `
+          <tr>
+            <td>${escapeHtml(signal.type)}</td>
+            <td>${escapeHtml(signal.current_value)}</td>
+            <td>${escapeHtml(signal.risk_impact)}</td>
+            <td>${escapeHtml(signal.contribution)}%</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const historyRows = (risk_history || [])
+      .map((history) => {
+        const label = history.days_ago === 0 ? "Today" : `${history.days_ago} days ago`;
+        return `
+          <tr>
+            <td>${escapeHtml(label)}</td>
+            <td>${escapeHtml(history.score?.toFixed(2))}</td>
+            <td>${escapeHtml(history.band)}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const recommendationText =
+      risk_band === "HIGH"
+        ? "Immediate intervention suggested. Offer payment restructuring before the next EMI date."
+        : risk_band === "MEDIUM"
+        ? "Monitor closely and consider proactive outreach to understand the customer situation."
+        : "Continue regular monitoring. Customer is within acceptable risk limits.";
+
+    return `
+      <div class="page">
+        <header>
+          <div class="eyebrow">Barclays Retail Banking</div>
+          <h1>Customer 360 Risk Profile Report</h1>
+          <div class="meta">Customer ID: ${escapeHtml(customer_profile.customer_id)} &nbsp;|&nbsp; Generated: ${escapeHtml(reportDateStr)}</div>
+        </header>
+
+        <section class="section">
+          <h2>Executive Summary</h2>
+          <div class="kpi-grid">
+            <div class="kpi">
+              <div class="label">Current Risk Score</div>
+              <div class="value">${escapeHtml(riskScoreStr)}</div>
+            </div>
+            <div class="kpi">
+              <div class="label">Risk Band</div>
+              <div class="value">
+                <span class="pill ${escapeHtml(getRiskLevel(risk_score))}">${escapeHtml(riskLabel)} Risk</span>
+              </div>
+            </div>
+            <div class="kpi">
+              <div class="label">Default Probability</div>
+              <div class="value">${escapeHtml(defaultProbStr)}%</div>
+            </div>
+            <div class="kpi">
+              <div class="label">Next EMI Date</div>
+              <div class="value">${escapeHtml(nextEmiDateStr)}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>Customer Snapshot</h2>
+          <div class="grid-2">
+            <div class="card">
+              <h3>Customer Details</h3>
+              <div class="row"><span>Age</span><span>${escapeHtml(customer_profile.age || "N/A")}</span></div>
+              <div class="row"><span>Gender</span><span>${escapeHtml(customer_profile.gender || "N/A")}</span></div>
+              <div class="row"><span>Primary Product</span><span>${escapeHtml(customer_profile.loan_type || "N/A")}</span></div>
+              <div class="row"><span>Total Exposure</span><span>${escapeHtml(formatCurrency(customer_profile.loan_amount))}</span></div>
+              <div class="row"><span>Monthly EMI</span><span>${escapeHtml(formatCurrency(customer_profile.emi_amount))}</span></div>
+              <div class="row"><span>Income</span><span>${escapeHtml(formatCurrency(customer_profile.income))}</span></div>
+            </div>
+            <div class="card">
+              <h3>Account Status</h3>
+              <div class="row"><span>Region</span><span>${escapeHtml(customer_profile.region || "N/A")}</span></div>
+              <div class="row"><span>Employment Type</span><span>${escapeHtml(customer_profile.employment_type || "N/A")}</span></div>
+              <div class="row"><span>Income Group</span><span>${escapeHtml(customer_profile.income_group || "N/A")}</span></div>
+              <div class="row"><span>EMI to Income Ratio</span><span>${escapeHtml(customer_profile.emi_to_income_ratio?.toFixed(2) || "N/A")}</span></div>
+              <div class="row"><span>Credit Utilization</span><span>${escapeHtml((customer_profile.credit_utilization * 100)?.toFixed(1) || "0")}%</span></div>
+              <div class="row"><span>Liquidity Buffer</span><span>${escapeHtml(formatCurrency(customer_profile.liquidity_buffer))}</span></div>
+              <div class="row"><span>Account Age</span><span>${escapeHtml(accountAge)}</span></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>Stress Signal Breakdown</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Signal Type</th>
+                <th>Current Value</th>
+                <th>Risk Impact</th>
+                <th>Contribution</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${stressRows || "<tr><td colspan='4'>No stress signals detected.</td></tr>"}
+            </tbody>
+          </table>
+        </section>
+
+        <section class="section">
+          <h2>Risk History</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>Score</th>
+                <th>Band</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${historyRows || "<tr><td colspan='3'>No history available.</td></tr>"}
+            </tbody>
+          </table>
+        </section>
+
+        <section class="section">
+          <h2>Recommended Action</h2>
+          <div class="note">${escapeHtml(recommendationText)}</div>
+        </section>
+
+        <div class="footer">
+          Confidential. For internal Barclays use only. This report is generated from risk analytics systems and should be used alongside professional judgement.
+        </div>
+      </div>
+    `;
+  };
+
+  const buildReportHtml = (payload) => {
+    return `
+      <!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>Customer 360 Risk Profile Report</title>
+          <style>${getReportCss(false)}</style>
+        </head>
+        <body>
+          ${buildReportBody(payload)}
+        </body>
+      </html>
+    `;
+  };
+
+  const buildReportMarkupForPdf = (payload) => {
+    return `
+      <style>${getReportCss(true)}</style>
+      <div class="pdf-report-root">
+        ${buildReportBody(payload)}
+      </div>
+    `;
+  };
+
+  const handleDownloadReport = () => {
+    if (!customerData || !customerData.customer_profile) return;
+
+    const reportHtml = buildReportHtml(customerData);
+    const blob = new Blob([reportHtml], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    const safeCustomerId = customerData.customer_profile.customer_id || "customer";
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `Customer360_Report_${safeCustomerId}_${dateStamp}.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!customerData || !customerData.customer_profile) return;
+
+    const container = document.createElement("div");
+    container.style.position = "fixed";
+    container.style.left = "-9999px";
+    container.style.top = "0";
+    container.style.width = "980px";
+    container.style.background = "#ffffff";
+    container.innerHTML = buildReportMarkupForPdf(customerData);
+    document.body.appendChild(container);
+
+    try {
+      const reportElement = container.querySelector(".page");
+      if (!reportElement) return;
+
+      const canvas = await html2canvas(reportElement, {
+        scale: 2,
+        backgroundColor: "#ffffff",
+        useCORS: true
+      });
+
+      const imgData = canvas.toDataURL("image/png");
+      const pdf = new jsPDF("p", "pt", "a4");
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const imgWidth = pageWidth;
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+
+      let heightLeft = imgHeight;
+      let position = 0;
+
+      pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight);
+      heightLeft -= pageHeight;
+
+      while (heightLeft > 0) {
+        position = heightLeft - imgHeight;
+        pdf.addPage();
+        pdf.addImage(imgData, "PNG", 0, position, imgWidth, imgHeight);
+        heightLeft -= pageHeight;
+      }
+
+      const safeCustomerId = customerData.customer_profile.customer_id || "customer";
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      pdf.save(`Customer360_Report_${safeCustomerId}_${dateStamp}.pdf`);
+    } finally {
+      document.body.removeChild(container);
+    }
   };
 
   // Show search form if no customer data
@@ -226,8 +802,17 @@ function Customer360() {
             >
               ↻ Refresh
             </button>
-            <button className="px-4 py-2 text-sm rounded-md border border-accent text-accent hover:bg-accent/10 transition-colors">
+            <button
+              onClick={handleDownloadReport}
+              className="px-4 py-2 text-sm rounded-md border border-accent text-accent hover:bg-accent/10 transition-colors"
+            >
               ⬇ Download Report
+            </button>
+            <button
+              onClick={handleDownloadPdf}
+              className="px-4 py-2 text-sm rounded-md bg-accent text-accent-foreground hover:bg-accent/90 transition-colors"
+            >
+              ⬇ Download PDF
             </button>
           </div>
         </div>
