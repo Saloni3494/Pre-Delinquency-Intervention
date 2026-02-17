@@ -80,3 +80,37 @@ export const fetchCustomerDetails = async (customerId) => {
   const res = await axios.get(`${BASE_URL}/customer/${customerId}`);
   return res.data;
 };
+
+// ========================
+// MODEL PERFORMANCE API
+// ========================
+
+// Fetch model performance metrics (AUC, precision, recall, F1, confusion matrix)
+export const fetchModelPerformance = async () => {
+  const res = await axios.get(`${BASE_URL}/model/performance`);
+  return res.data;
+};
+
+// Fetch model version history
+export const fetchModelVersions = async () => {
+  const res = await axios.get(`${BASE_URL}/model/versions`);
+  return res.data;
+};
+
+// Fetch model feature importance/factors
+export const fetchModelFactors = async () => {
+  const res = await axios.get(`${BASE_URL}/model/factors`);
+  return res.data;
+};
+
+// Fetch feature drift detection data (PSI values)
+export const fetchFeatureDrift = async () => {
+  const res = await axios.get(`${BASE_URL}/model/drift`);
+  return res.data;
+};
+
+// Fetch training history and retraining schedule
+export const fetchTrainingHistory = async () => {
+  const res = await axios.get(`${BASE_URL}/model/training-history`);
+  return res.data;
+};
