@@ -89,20 +89,34 @@ const ModelPerformance = () => {
   }
 
   // Default values for fallback
-  const aucData = performanceData?.auc_trend || [
-    { month: "Sep", value: 0.83 },
-    { month: "Oct", value: 0.84 },
-    { month: "Nov", value: 0.85 },
-    { month: "Dec", value: 0.86 },
-    { month: "Jan", value: 0.87 },
-    { month: "Feb", value: 0.88 },
-  ];
+  const isMlflow = performanceData?.metrics_source === "mlflow";
 
-  const confusionMatrix = performanceData?.confusion_matrix || {
-    true_positives: 2847,
-    false_positives: 624,
-    false_negatives: 897,
-    true_negatives: 48392
+  const aucData = Array.isArray(performanceData?.auc_trend) && performanceData.auc_trend.length > 0
+    ? performanceData.auc_trend
+    : isMlflow
+      ? []
+      : [
+          { month: "Sep", value: 0.83 },
+          { month: "Oct", value: 0.84 },
+          { month: "Nov", value: 0.85 },
+          { month: "Dec", value: 0.86 },
+          { month: "Jan", value: 0.87 },
+          { month: "Feb", value: 0.88 },
+        ];
+
+  const formatScore = (value, fallback) => {
+    if (typeof value === "number") {
+      return value.toFixed(2);
+    }
+    return isMlflow ? "N/A" : fallback;
+  };
+
+  const getMatrixValue = (key, fallback) => {
+    const value = performanceData?.confusion_matrix?.[key];
+    if (typeof value === "number") {
+      return value.toLocaleString();
+    }
+    return isMlflow ? "N/A" : fallback;
   };
 
   const modelVersions = versions.length > 0 ? versions : [
@@ -129,7 +143,7 @@ const ModelPerformance = () => {
   };
 
   const healthStatus = performanceData?.health_status || "HEALTHY";
-  const targetAuc = performanceData?.target_auc || 0.85;
+  const targetAuc = typeof performanceData?.target_auc === "number" ? performanceData.target_auc : 0.85;
 
   return (
     <DashboardLayout>
@@ -155,28 +169,28 @@ const ModelPerformance = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             title="AUC Score"
-            value={performanceData?.auc?.toFixed(2) || "0.88"}
+            value={formatScore(performanceData?.auc, "0.88")}
             subtitle={`Target: ≥ ${targetAuc}`}
             icon={BarChart3}
             variant={performanceData?.auc >= targetAuc ? "success" : "warning"}
           />
           <StatCard
             title="Precision"
-            value={performanceData?.precision?.toFixed(2) || "0.82"}
-            subtitle="At 0.6 threshold"
+            value={formatScore(performanceData?.precision, "0.82")}
+            subtitle={`At ${typeof performanceData?.threshold === "number" ? performanceData.threshold : 0.6} threshold`}
             icon={Target}
             variant="accent"
           />
           <StatCard
             title="Recall"
-            value={performanceData?.recall?.toFixed(2) || "0.76"}
-            subtitle="At 0.6 threshold"
+            value={formatScore(performanceData?.recall, "0.76")}
+            subtitle={`At ${typeof performanceData?.threshold === "number" ? performanceData.threshold : 0.6} threshold`}
             icon={Crosshair}
             variant="accent"
           />
           <StatCard
             title="F1 Score"
-            value={performanceData?.f1_score?.toFixed(2) || "0.79"}
+            value={formatScore(performanceData?.f1_score, "0.79")}
             subtitle="Balanced performance"
             icon={Activity}
             variant="default"
@@ -186,21 +200,29 @@ const ModelPerformance = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* AUC Trend */}
           <SectionCard title="AUC Score Trend" subtitle="Last 6 months">
-            <div className="h-48 flex items-end gap-2 px-2">
-              {aucData.map((d) => (
-                <div key={d.month} className="flex-1 flex flex-col items-center gap-1">
-                  <span className="text-xs text-accent font-medium">{d.value}</span>
-                  <div
-                    className="w-full rounded-t bg-accent/80 hover:bg-accent transition-colors"
-                    style={{ height: `${(d.value - 0.80) * 800}%` }}
-                  />
-                  <span className="text-xs text-text-muted">{d.month}</span>
+            {aucData.length > 0 ? (
+              <>
+                <div className="h-48 flex items-end gap-2 px-2">
+                  {aucData.map((d) => (
+                    <div key={d.month} className="flex-1 flex flex-col items-center gap-1">
+                      <span className="text-xs text-accent font-medium">{d.value}</span>
+                      <div
+                        className="w-full rounded-t bg-accent/80 hover:bg-accent transition-colors"
+                        style={{ height: `${(d.value - 0.80) * 800}%` }}
+                      />
+                      <span className="text-xs text-text-muted">{d.month}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <p className="text-xs text-risk-low mt-3 text-center">
-              {performanceData?.auc >= targetAuc ? "↑ Model performance stable and improving" : "↓ Model performance below target"}
-            </p>
+                <p className="text-xs text-risk-low mt-3 text-center">
+                  {performanceData?.auc >= targetAuc ? "↑ Model performance stable and improving" : "↓ Model performance below target"}
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-text-muted text-center py-12">
+                MLflow AUC history not logged.
+              </p>
+            )}
           </SectionCard>
 
           {/* Confusion Matrix */}
@@ -210,25 +232,25 @@ const ModelPerformance = () => {
                 <div className="bg-risk-low/10 border border-risk-low/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">True Positives</p>
                   <p className="text-xl font-semibold text-risk-low">
-                    {confusionMatrix.true_positives?.toLocaleString() || "2,847"}
+                    {getMatrixValue("true_positives", "2,847")}
                   </p>
                 </div>
                 <div className="bg-risk-medium/10 border border-risk-medium/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">False Positives</p>
                   <p className="text-xl font-semibold text-risk-medium">
-                    {confusionMatrix.false_positives?.toLocaleString() || "624"}
+                    {getMatrixValue("false_positives", "624")}
                   </p>
                 </div>
                 <div className="bg-risk-high/10 border border-risk-high/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">False Negatives</p>
                   <p className="text-xl font-semibold text-risk-high">
-                    {confusionMatrix.false_negatives?.toLocaleString() || "897"}
+                    {getMatrixValue("false_negatives", "897")}
                   </p>
                 </div>
                 <div className="bg-accent/10 border border-accent/20 rounded-lg p-4 text-center">
                   <p className="text-xs text-text-muted mb-1">True Negatives</p>
                   <p className="text-xl font-semibold text-accent">
-                    {confusionMatrix.true_negatives?.toLocaleString() || "48,392"}
+                    {getMatrixValue("true_negatives", "48,392")}
                   </p>
                 </div>
               </div>
