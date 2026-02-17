@@ -183,6 +183,104 @@ def get_realtime_metrics():
     }
 
 
+@app.get("/metrics/portfolio")
+def get_portfolio_metrics():
+    """Get portfolio metrics calculated from transactions"""
+    all_txns = list(transactions_store)
+    
+    if not all_txns:
+        return {
+            "total_active_customers": 0,
+            "early_stress_count": 0,
+            "high_risk_count": 0,
+            "critical_risk_count": 0,
+            "predicted_30day_delinquency": 0,
+            "risk_distribution": [
+                { "band": "0-0.3", "customers": 0 },
+                { "band": "0.3-0.6", "customers": 0 },
+                { "band": "0.6-0.8", "customers": 0 },
+                { "band": "0.8-1", "customers": 0 }
+            ],
+            "product_risk": [],
+            "geography_risk": [],
+            "risk_trend": []
+        }
+    
+    customer_ids = set()
+    for txn in all_txns:
+        if txn.get("customer_id"):
+            customer_ids.add(txn.get("customer_id"))
+    
+    total_customers = len(customer_ids)
+    
+    risk_bands = {"0-0.3": 0, "0.3-0.6": 0, "0.6-0.8": 0, "0.8-1": 0}
+    product_risk = {}
+    geography_risk = {}
+    
+    for txn in all_txns:
+        risk_score = txn.get("risk_score", 0.5)
+        
+        if risk_score < 0.3:
+            risk_bands["0-0.3"] += 1
+        elif risk_score < 0.6:
+            risk_bands["0.3-0.6"] += 1
+        elif risk_score < 0.8:
+            risk_bands["0.6-0.8"] += 1
+        else:
+            risk_bands["0.8-1"] += 1
+        
+        loan_type = txn.get("loan_type", "Unknown")
+        if loan_type not in product_risk:
+            product_risk[loan_type] = {"total": 0, "high_risk": 0}
+        product_risk[loan_type]["total"] += 1
+        if risk_score >= 0.6:
+            product_risk[loan_type]["high_risk"] += 1
+        
+        region = txn.get("region", txn.get("city", "Unknown"))
+        if region not in geography_risk:
+            geography_risk[region] = {"total": 0, "high_risk": 0}
+        geography_risk[region]["total"] += 1
+        if risk_score >= 0.6:
+            geography_risk[region]["high_risk"] += 1
+    
+    risk_trend = []
+    recent_txns = all_txns[:30]
+    if recent_txns:
+        avg_risk = sum(txn.get("risk_score", 0.5) for txn in recent_txns) / len(recent_txns)
+        risk_trend.append({"day": "Today", "score": round(avg_risk, 2)})
+    
+    product_risk_list = []
+    for product, data in product_risk.items():
+        risk_percentage = (data["high_risk"] / data["total"] * 100) if data["total"] > 0 else 0
+        product_risk_list.append({"product": product, "risk": round(risk_percentage, 1)})
+    
+    geography_risk_list = []
+    for city, data in geography_risk.items():
+        risk_percentage = (data["high_risk"] / data["total"] * 100) if data["total"] > 0 else 0
+        geography_risk_list.append({"city": city, "value": round(risk_percentage, 1)})
+    
+    risk_distribution = [
+        {"band": "0-0.3", "customers": risk_bands["0-0.3"]},
+        {"band": "0.3-0.6", "customers": risk_bands["0.3-0.6"]},
+        {"band": "0.6-0.8", "customers": risk_bands["0.6-0.8"]},
+        {"band": "0.8-1", "customers": risk_bands["0.8-1"]}
+    ]
+    
+    high_risk_percentage = (risk_bands["0.6-0.8"] + risk_bands["0.8-1"]) / len(all_txns) * 100 if all_txns else 0
+    
+    return {
+        "total_active_customers": total_customers,
+        "early_stress_count": risk_bands["0.3-0.6"],
+        "high_risk_count": risk_bands["0.6-0.8"],
+        "critical_risk_count": risk_bands["0.8-1"],
+        "predicted_30day_delinquency": round(high_risk_percentage, 1),
+        "risk_distribution": risk_distribution,
+        "product_risk": product_risk_list,
+        "geography_risk": geography_risk_list,
+        "risk_trend": risk_trend
+    }
+
+
 @app.get("/stream/transactions")
 def stream_transactions():
     """Server-Sent Events endpoint for real-time transaction stream"""

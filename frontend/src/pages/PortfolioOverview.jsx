@@ -1,5 +1,7 @@
+import { useState, useEffect } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { StatCard, SectionCard } from "@/components/DashboardComponents";
+import { fetchPortfolioMetrics, createTransactionStream } from "@/api/api";
 import {
   BarChart,
   Bar,
@@ -12,32 +14,32 @@ import {
   Line
 } from "recharts";
 
-const riskData = [
-  { band: "0-0.3", customers: 45000 },
-  { band: "0.3-0.6", customers: 9000 },
-  { band: "0.6-0.8", customers: 2000 },
-  { band: "0.8-1", customers: 800 },
+// Default fallback data
+const defaultRiskData = [
+  { band: "0-0.3", customers: 0 },
+  { band: "0.3-0.6", customers: 0 },
+  { band: "0.6-0.8", customers: 0 },
+  { band: "0.8-1", customers: 0 },
 ];
 
-const trendData = [
-  { day: "D-30", score: 0.11 },
-  { day: "D-25", score: 0.13 },
-  { day: "D-20", score: 0.14 },
-  { day: "D-15", score: 0.16 },
-  { day: "D-10", score: 0.17 },
-  { day: "D-5", score: 0.18 },
-  { day: "Today", score: 0.21 },
+const defaultTrendData = [
+  { day: "D-30", score: 0 },
+  { day: "D-25", score: 0 },
+  { day: "D-20", score: 0 },
+  { day: "D-15", score: 0 },
+  { day: "D-10", score: 0 },
+  { day: "D-5", score: 0 },
+  { day: "Today", score: 0 },
 ];
 
-
-const productRiskData = [
+const staticProductRiskData = [
   { product: "Credit Card", risk: 18 },
   { product: "Personal Loan", risk: 24 },
   { product: "Auto Loan", risk: 12 },
   { product: "MSME", risk: 31 },
 ];
 
-const geographyData = [
+const staticGeographyData = [
   { city: "London", value: 3.2 },
   { city: "Manchester", value: 5.1 },
   { city: "Birmingham", value: 4.7 },
@@ -45,37 +47,173 @@ const geographyData = [
 ];
 
 function PortfolioOverview() {
+  const [kpiData, setKpiData] = useState({
+    totalActiveCustomers: 0,
+    earlyStressCount: 0,
+    highRiskCount: 0,
+    criticalRiskCount: 0,
+    totalCustomers: 0
+  });
+  
+  const [secondaryMetrics, setSecondaryMetrics] = useState({
+    predictedDelinquency: 0,
+    estimatedLossPrevented: 0,
+    collectionCostSaved: 0
+  });
+  
+  const [riskData, setRiskData] = useState(defaultRiskData);
+  const [trendData, setTrendData] = useState(defaultTrendData);
+  const [productRiskData, setProductRiskData] = useState(staticProductRiskData);
+  const [geographyData, setGeographyData] = useState(staticGeographyData);
+  
+  const [loading, setLoading] = useState(true);
+  const [streamConnected, setStreamConnected] = useState(false);
+
+  // Fetch initial data and set up real-time stream
+  useEffect(() => {
+    // Fetch initial portfolio metrics
+    const fetchInitialData = async () => {
+      try {
+        const metrics = await fetchPortfolioMetrics();
+        updatePortfolioData(metrics);
+        setLoading(false);
+      } catch (error) {
+        console.error("Error fetching portfolio metrics:", error);
+        setLoading(false);
+      }
+    };
+
+    fetchInitialData();
+
+    // Set up SSE stream for real-time updates
+    const eventSource = createTransactionStream(
+      (data) => {
+        // When we receive new transaction data, refresh the portfolio metrics
+        fetchPortfolioMetrics()
+          .then(metrics => updatePortfolioData(metrics))
+          .catch(err => console.error("Error refreshing portfolio:", err));
+        setStreamConnected(true);
+      },
+      (error) => {
+        console.error("Stream error:", error);
+        setStreamConnected(false);
+      }
+    );
+
+    // Poll for metrics every 5 seconds
+    const metricsInterval = setInterval(async () => {
+      try {
+        const metrics = await fetchPortfolioMetrics();
+        updatePortfolioData(metrics);
+      } catch (error) {
+        console.error("Error fetching portfolio metrics:", error);
+      }
+    }, 5000);
+
+    return () => {
+      eventSource.close();
+      clearInterval(metricsInterval);
+    };
+  }, []);
+
+  const updatePortfolioData = (metrics) => {
+    const totalCustomers = metrics.total_active_customers || 0;
+    const earlyStress = metrics.early_stress_count || 0;
+    const highRisk = metrics.high_risk_count || 0;
+    const criticalRisk = metrics.critical_risk_count || 0;
+    
+    // Update KPI data
+    setKpiData({
+      totalActiveCustomers: totalCustomers,
+      earlyStressCount: earlyStress,
+      highRiskCount: highRisk,
+      criticalRiskCount: criticalRisk,
+      totalCustomers: totalCustomers
+    });
+
+    // Update secondary metrics
+    setSecondaryMetrics({
+      predictedDelinquency: metrics.predicted_30day_delinquency || 0,
+      estimatedLossPrevented: metrics.estimated_loss_prevented || 2400000, // Default ₹2.4M
+      collectionCostSaved: 67 // Keep default for now
+    });
+
+    // Update charts data
+    if (metrics.risk_distribution && metrics.risk_distribution.length > 0) {
+      setRiskData(metrics.risk_distribution);
+    }
+
+    if (metrics.risk_trend && metrics.risk_trend.length > 0) {
+      // If we have trend data from API, use it; otherwise use default
+      if (metrics.risk_trend.length >= 7) {
+        setTrendData(metrics.risk_trend);
+      } else {
+        // Pad with default data if not enough points
+        const paddedTrend = [...defaultTrendData.slice(0, 7 - metrics.risk_trend.length), ...metrics.risk_trend];
+        setTrendData(paddedTrend);
+      }
+    }
+
+    // Keep Product-Wise Risk Segmentation and Geography Risk View static
+    // Uncomment below lines if you want to make them dynamic in the future
+    // if (metrics.product_risk && metrics.product_risk.length > 0) {
+    //   setProductRiskData(metrics.product_risk);
+    // }
+    // if (metrics.geography_risk && metrics.geography_risk.length > 0) {
+    //   setGeographyData(metrics.geography_risk);
+    // }
+  };
+
+  // Calculate percentages
+  const calculatePercentage = (count, total) => {
+    if (!total || total === 0) return "0%";
+    return `${((count / total) * 100).toFixed(1)}%`;
+  };
+
+  const formatNumber = (num) => {
+    if (num >= 1000000) {
+      return (num / 1000000).toFixed(1) + "M";
+    }
+    if (num >= 1000) {
+      return (num / 1000).toFixed(1) + "K";
+    }
+    return num.toString();
+  };
+
   return (
     <DashboardLayout>
       <div className="space-y-6">
         <div>
           <h1 className="text-foreground">Portfolio Overview</h1>
-          <p className="text-sm text-text-secondary mt-1">Risk distribution and key metrics</p>
+          <p className="text-sm text-text-secondary mt-1">
+            Risk distribution and key metrics
+            {streamConnected && <span className="text-green-500 ml-2">● Live</span>}
+          </p>
         </div>
 
         {/* Top Metrics */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard 
             title="Total Active Customers" 
-            value="56,250" 
-            subtitle="23% vs Last Month" 
+            value={loading ? "..." : formatNumber(kpiData.totalActiveCustomers)} 
+            subtitle="Real-time from Kafka"
           />
           <StatCard 
             title="Early Stress (0.3–0.6)" 
-            value="8,500" 
-            subtitle="15.1% of portfolio" 
+            value={loading ? "..." : formatNumber(kpiData.earlyStressCount)} 
+            subtitle={loading ? "Loading..." : `${calculatePercentage(kpiData.earlyStressCount, kpiData.totalCustomers)} of portfolio`}
             variant="warning"
           />
           <StatCard 
             title="High Risk (0.6–0.9)" 
-            value="2,100" 
-            subtitle="3.7% of portfolio" 
+            value={loading ? "..." : formatNumber(kpiData.highRiskCount)} 
+            subtitle={loading ? "Loading..." : `${calculatePercentage(kpiData.highRiskCount, kpiData.totalCustomers)} of portfolio`}
             variant="danger"
           />
           <StatCard 
             title="Critical Risk (0.9+)" 
-            value="650" 
-            subtitle="1.2% of portfolio" 
+            value={loading ? "..." : formatNumber(kpiData.criticalRiskCount)} 
+            subtitle={loading ? "Loading..." : `${calculatePercentage(kpiData.criticalRiskCount, kpiData.totalCustomers)} of portfolio`}
             variant="danger"
           />
         </div>
@@ -84,20 +222,20 @@ function PortfolioOverview() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <StatCard 
             title="Predicted 30-Day Delinquency" 
-            value="4.8%" 
-            subtitle="-0.3pp from baseline" 
+            value={loading ? "..." : `${secondaryMetrics.predictedDelinquency}%`} 
+            subtitle="Based on current risk profile"
             variant="warning"
           />
           <StatCard 
             title="Estimated Loss Prevented" 
-            value="₹2.4M" 
-            subtitle="Based on interventions" 
+            value={loading ? "..." : `₹${formatNumber(secondaryMetrics.estimatedLossPrevented)}`} 
+            subtitle="Based on interventions"
             variant="success"
           />
           <StatCard 
             title="Collection Cost Saved" 
-            value="67%" 
-            subtitle="vs reactive collections" 
+            value={`${secondaryMetrics.collectionCostSaved}%`} 
+            subtitle="vs reactive collections"
             variant="accent"
           />
         </div>
@@ -118,13 +256,13 @@ function PortfolioOverview() {
             </div>
           </SectionCard>
 
-          <SectionCard title="Risk Trend - Last 30 Days">
+          <SectionCard title="Risk Trend - Real-time">
             <div className="w-full h-[250px]">
               <ResponsiveContainer>
                 <LineChart data={trendData}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
                   <XAxis dataKey="day" stroke="#94a3b8" />
-                  <YAxis stroke="#94a3b8" />
+                  <YAxis stroke="#94a3b8" domain={[0, 1]} />
                   <Tooltip />
                   <Line
                     type="monotone"
@@ -178,7 +316,7 @@ function PortfolioOverview() {
                   <div className="h-2 rounded-full bg-surface-elevated overflow-hidden">
                     <div
                       className="h-full rounded-full bg-accent transition-all duration-500"
-                      style={{ width: `${item.value * 10}%` }}
+                      style={{ width: `${Math.min(item.value * 10, 100)}%` }}
                     />
                   </div>
                 </div>

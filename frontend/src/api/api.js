@@ -18,6 +18,11 @@ export const fetchRealtimeMetrics = async () => {
   return res.data;
 };
 
+export const fetchPortfolioMetrics = async () => {
+  const res = await axios.get(`${BASE_URL}/metrics/portfolio`);
+  return res.data;
+};
+
 export const fetchRecentTransactions = async (limit = 50) => {
   const res = await axios.get(`${BASE_URL}/transactions/recent?limit=${limit}`);
   return res.data;
