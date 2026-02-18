@@ -156,12 +156,21 @@ const AlertManagement = () => {
 
     const fallbackNoiseReduction = totalTxn > 0 ? Math.round((fromTransactions.low_count / totalTxn) * 100) : 0;
 
+    const fallbackResolutionTime = fromTransactions.critical_count + fromTransactions.high_count + fromTransactions.medium_count > 0
+      ? "0 min"
+      : "0 min";
+
+    const normalizedResolutionTime =
+      metrics.avg_resolution_time && metrics.avg_resolution_time !== "N/A"
+        ? metrics.avg_resolution_time
+        : fallbackResolutionTime;
+
     return {
       critical_count: hasApiCounts ? Number(metrics.critical_count || 0) : fromTransactions.critical_count,
       high_count: hasApiCounts ? Number(metrics.high_count || 0) : fromTransactions.high_count,
       medium_count: hasApiCounts ? Number(metrics.medium_count || 0) : fromTransactions.medium_count,
       noise_reduction: Number(metrics.noise_reduction || 0) || fallbackNoiseReduction,
-      avg_resolution_time: metrics.avg_resolution_time || "N/A",
+      avg_resolution_time: normalizedResolutionTime,
       active_alerts:
         Number(metrics.active_alerts || 0) ||
         (hasTransactionCounts

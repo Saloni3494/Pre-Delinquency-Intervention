@@ -426,12 +426,55 @@ def get_alert_metrics():
     if total_recent > 0:
         noise_reduction = round((low_risk_recent / total_recent) * 100)
 
+    # Average resolution time = average time from alert creation (or high-risk txn if alert missing)
+    # to intervention action for the same customer.
+    customer_alert_start = {}
+
+    # Prefer alert timestamps when available.
+    for alert in alerts_store:
+        customer_id = alert.get("customer_id")
+        timestamp = alert.get("timestamp")
+        if customer_id and isinstance(timestamp, (int, float)):
+            previous = customer_alert_start.get(customer_id)
+            if previous is None or timestamp > previous:
+                customer_alert_start[customer_id] = timestamp
+
+    # Fallback to recent high-risk transaction timestamps for customers without alert records.
+    for txn in recent_txns:
+        customer_id = txn.get("customer_id")
+        if not customer_id or customer_id in customer_alert_start:
+            continue
+        score = txn.get("risk_score", 0)
+        timestamp = txn.get("timestamp")
+        if score >= 0.6 and isinstance(timestamp, (int, float)):
+            previous = customer_alert_start.get(customer_id)
+            if previous is None or timestamp > previous:
+                customer_alert_start[customer_id] = timestamp
+
+    resolution_durations_mins = []
+    for intervention in interventions_store:
+        customer_id = intervention.get("customer_id")
+        intervention_ts = intervention.get("timestamp")
+        alert_ts = customer_alert_start.get(customer_id)
+        if (
+            customer_id
+            and isinstance(intervention_ts, (int, float))
+            and isinstance(alert_ts, (int, float))
+            and intervention_ts >= alert_ts
+        ):
+            resolution_durations_mins.append((intervention_ts - alert_ts) / 60)
+
+    if resolution_durations_mins:
+        avg_resolution_time = f"{round(sum(resolution_durations_mins) / len(resolution_durations_mins), 1)} min"
+    else:
+        avg_resolution_time = "0 min"
+
     return {
         "critical_count": critical_count,
         "high_count": high_count,
         "medium_count": medium_count,
         "noise_reduction": noise_reduction,
-        "avg_resolution_time": "N/A",
+        "avg_resolution_time": avg_resolution_time,
         "active_alerts": len(alerts_store),
         "total_alerts": metrics["total_alerts"],
         "source": "kafka_transactions",

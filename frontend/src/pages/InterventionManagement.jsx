@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { StatCard, RiskBadge, DashboardTable, SectionCard } from "@/components/DashboardComponents";
 import { Shield, Send, TrendingUp, CheckCircle, MessageSquare, Mail, Smartphone, AlertTriangle } from "lucide-react";
@@ -24,8 +24,7 @@ const channels = [
 ];
 
 const InterventionManagement = () => {
-  const [recommendations, setRecommendations] = useState([]);
-  const [metrics, setMetrics] = useState({
+  const defaultMetrics = {
     total_sent: 0,
     pending: 0,
     accepted_today: 0,
@@ -34,7 +33,25 @@ const InterventionManagement = () => {
     acceptance_rate: 0,
     by_channel: {},
     by_type: {}
-  });
+  };
+
+  const normalizeMetrics = (payload = {}, fallback = defaultMetrics) => {
+    const source = payload?.metrics || payload;
+
+    return {
+      total_sent: Number(source?.total_sent ?? source?.totalSent ?? fallback.total_sent) || 0,
+      pending: Number(source?.pending ?? source?.pending_count ?? fallback.pending) || 0,
+      accepted_today: Number(source?.accepted_today ?? source?.acceptedToday ?? source?.accepted ?? fallback.accepted_today) || 0,
+      rejected_today: Number(source?.rejected_today ?? source?.rejectedToday ?? source?.rejected ?? fallback.rejected_today) || 0,
+      success_rate: Number(source?.success_rate ?? source?.successRate ?? fallback.success_rate) || 0,
+      acceptance_rate: Number(source?.acceptance_rate ?? source?.acceptanceRate ?? fallback.acceptance_rate) || 0,
+      by_channel: source?.by_channel ?? source?.byChannel ?? fallback.by_channel,
+      by_type: source?.by_type ?? source?.byType ?? fallback.by_type
+    };
+  };
+
+  const [recommendations, setRecommendations] = useState([]);
+  const [metrics, setMetrics] = useState(defaultMetrics);
   const [interventions, setInterventions] = useState([]);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -51,7 +68,7 @@ const InterventionManagement = () => {
         ]);
         
         setRecommendations(recs.recommendations || []);
-        setMetrics(metricsData);
+        setMetrics(normalizeMetrics(metricsData, defaultMetrics));
         setInterventions(recentInterventions || []);
         
         // Set first customer as selected if available
@@ -91,8 +108,12 @@ const InterventionManagement = () => {
     // Poll for metrics every 10 seconds
     const metricsInterval = setInterval(async () => {
       try {
-        const metricsData = await fetchInterventionMetrics();
-        setMetrics(metricsData);
+        const [metricsData, recentInterventions] = await Promise.all([
+          fetchInterventionMetrics(),
+          fetchRecentInterventions(50)
+        ]);
+        setMetrics((prev) => normalizeMetrics(metricsData, prev));
+        setInterventions(recentInterventions || []);
       } catch (error) {
         console.error("Error fetching metrics:", error);
       }
@@ -120,7 +141,7 @@ const InterventionManagement = () => {
       ]);
       
       setRecommendations(recs.recommendations || []);
-      setMetrics(metricsData);
+      setMetrics(normalizeMetrics(metricsData, defaultMetrics));
       setInterventions(recentInterventions || []);
       
       // Move to next customer
@@ -152,6 +173,35 @@ const InterventionManagement = () => {
     return date.toISOString().split('T')[0];
   };
 
+  const displayMetrics = useMemo(() => {
+    const safeInterventions = interventions || [];
+    const acceptedFromRows = safeInterventions.filter((i) => i?.response === "Accepted").length;
+    const rejectedFromRows = safeInterventions.filter((i) => i?.response === "Declined").length;
+    const pendingFromRows = safeInterventions.filter((i) => !["Accepted", "Declined"].includes(i?.response)).length;
+    const pendingFromRecommendations = (recommendations || []).length;
+
+    const totalSent = Number(metrics.total_sent || 0) || safeInterventions.length;
+    const accepted = Number(metrics.accepted_today || 0) || acceptedFromRows;
+    const rejected = Number(metrics.rejected_today || 0) || rejectedFromRows;
+    const derivedPending = Math.max(totalSent - accepted - rejected, pendingFromRows, pendingFromRecommendations, 0);
+    const pending = Number(metrics.pending || 0) || derivedPending;
+
+    const resolved = accepted + rejected;
+    const acceptanceRate = Number(metrics.acceptance_rate || 0) || (resolved > 0 ? Math.round((accepted / resolved) * 100) : 0);
+    const successRate = Number(metrics.success_rate || 0) || (totalSent > 0 ? Math.round((resolved / totalSent) * 100) : 0);
+
+    return {
+      total_sent: totalSent,
+      pending,
+      accepted_today: accepted,
+      rejected_today: rejected,
+      acceptance_rate: acceptanceRate,
+      success_rate: successRate,
+      by_channel: metrics.by_channel || {},
+      by_type: metrics.by_type || {}
+    };
+  }, [interventions, recommendations, metrics]);
+
   return (
     <DashboardLayout>
       <div className="space-y-6">
@@ -164,28 +214,28 @@ const InterventionManagement = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard 
             title="Interventions Pending" 
-            value={metrics.pending || metrics.total_sent - metrics.accepted_today - metrics.rejected_today || 0} 
+            value={displayMetrics.pending || 0} 
             subtitle="Awaiting response" 
             icon={Shield} 
             variant="accent" 
           />
           <StatCard 
             title="Sent Today" 
-            value={metrics.total_sent || 0} 
+            value={displayMetrics.total_sent || 0} 
             subtitle="Across all channels" 
             icon={Send} 
             variant="default" 
           />
           <StatCard 
             title="Acceptance Rate" 
-            value={`${metrics.acceptance_rate || 0}%`} 
+            value={`${displayMetrics.acceptance_rate || 0}%`} 
             subtitle="Last 30 days" 
             icon={TrendingUp} 
             variant="success" 
           />
           <StatCard 
             title="Success Rate" 
-            value={`${metrics.success_rate || 0}%`} 
+            value={`${displayMetrics.success_rate || 0}%`} 
             subtitle="Prevented default" 
             icon={CheckCircle} 
             variant="success" 
@@ -244,11 +294,11 @@ const InterventionManagement = () => {
                 </div>
               ))}
             </div>
-            {metrics.by_channel && Object.keys(metrics.by_channel).length > 0 && (
+            {displayMetrics.by_channel && Object.keys(displayMetrics.by_channel).length > 0 && (
               <div className="mt-4 pt-4 border-t border-border">
                 <p className="text-xs text-text-muted mb-2">Actual Performance:</p>
                 <div className="space-y-2">
-                  {Object.entries(metrics.by_channel).map(([channel, count]) => (
+                  {Object.entries(displayMetrics.by_channel).map(([channel, count]) => (
                     <div key={channel} className="flex justify-between text-xs">
                       <span className="text-text-secondary">{channel}</span>
                       <span className="text-foreground font-medium">{count} sent</span>
@@ -315,24 +365,24 @@ const InterventionManagement = () => {
         <SectionCard title="Intervention Effectiveness" subtitle="30-day summary">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-foreground">{metrics.pending || 0}</p>
+              <p className="text-2xl font-semibold text-foreground">{displayMetrics.pending || 0}</p>
               <p className="text-xs text-text-muted mt-1">Awaiting Response</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-foreground">{metrics.total_sent || 0}</p>
+              <p className="text-2xl font-semibold text-foreground">{displayMetrics.total_sent || 0}</p>
               <p className="text-xs text-text-muted mt-1">Total Sent</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-risk-low">{metrics.accepted_today || 0}</p>
-              <p className="text-xs text-text-muted mt-1">Accepted ({metrics.acceptance_rate || 0}%)</p>
+              <p className="text-2xl font-semibold text-risk-low">{displayMetrics.accepted_today || 0}</p>
+              <p className="text-xs text-text-muted mt-1">Accepted ({displayMetrics.acceptance_rate || 0}%)</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-risk-medium">{metrics.rejected_today || 0}</p>
-              <p className="text-xs text-text-muted mt-1">Declined ({100 - (metrics.acceptance_rate || 0)}%)</p>
+              <p className="text-2xl font-semibold text-risk-medium">{displayMetrics.rejected_today || 0}</p>
+              <p className="text-xs text-text-muted mt-1">Declined ({100 - (displayMetrics.acceptance_rate || 0)}%)</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-accent">{Math.round((metrics.accepted_today || 0) * (metrics.success_rate || 0) / 100) || 0}</p>
-              <p className="text-xs text-text-muted mt-1">Prevented Default ({metrics.success_rate || 0}%)</p>
+              <p className="text-2xl font-semibold text-accent">{Math.round((displayMetrics.accepted_today || 0) * (displayMetrics.success_rate || 0) / 100) || 0}</p>
+              <p className="text-xs text-text-muted mt-1">Prevented Default ({displayMetrics.success_rate || 0}%)</p>
             </div>
           </div>
         </SectionCard>
