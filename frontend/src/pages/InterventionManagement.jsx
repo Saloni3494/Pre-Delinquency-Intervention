@@ -1,22 +1,20 @@
+import { useState, useEffect } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
 import { StatCard, RiskBadge, DashboardTable, SectionCard } from "@/components/DashboardComponents";
-import { Shield, Send, TrendingUp, CheckCircle, MessageSquare, Mail, Smartphone } from "lucide-react";
+import { Shield, Send, TrendingUp, CheckCircle, MessageSquare, Mail, Smartphone, AlertTriangle } from "lucide-react";
+import { 
+  fetchInterventionRecommendations, 
+  fetchInterventionMetrics, 
+  fetchRecentInterventions,
+  sendIntervention,
+  createInterventionStream 
+} from "@/api/api";
 
 const interventionOptions = [
   { title: "Payment Holiday", desc: "Skip next 2 EMI payments", impact: "High acceptance", variant: "accent" },
   { title: "EMI Restructuring", desc: "Extend tenure by 6 months", impact: "Medium acceptance", variant: "default" },
   { title: "Interest Reduction", desc: "Reduce rate by 1.5% for 3 months", impact: "High cost", variant: "default" },
   { title: "Soft Reminder", desc: "Payment due notification", impact: "Low intervention", variant: "default" },
-];
-
-const outcomes = [
-  { id: "C48392", intervention: "Payment Holiday", channel: "SMS", date: "2026-02-10", response: "Accepted", outcome: "On-time payment", status: "success" },
-  { id: "C29481", intervention: "EMI Restructure", channel: "Email", date: "2026-02-09", response: "Accepted", outcome: "Monitoring", status: "pending" },
-  { id: "C83921", intervention: "Soft Reminder", channel: "Push", date: "2026-02-08", response: "Read", outcome: "Payment made", status: "success" },
-  { id: "C12847", intervention: "Payment Holiday", channel: "SMS", date: "2026-02-07", response: "No response", outcome: "Follow-up sent", status: "pending" },
-  { id: "C76234", intervention: "Interest Reduction", channel: "RM Call", date: "2026-02-06", response: "Accepted", outcome: "On-time payment", status: "success" },
-  { id: "C45123", intervention: "Soft Reminder", channel: "Email", date: "2026-02-05", response: "Declined", outcome: "Escalated", status: "failed" },
-  { id: "C92381", intervention: "EMI Restructure", channel: "SMS", date: "2026-02-04", response: "Accepted", outcome: "Restructured", status: "success" },
 ];
 
 const channels = [
@@ -26,6 +24,134 @@ const channels = [
 ];
 
 const InterventionManagement = () => {
+  const [recommendations, setRecommendations] = useState([]);
+  const [metrics, setMetrics] = useState({
+    total_sent: 0,
+    pending: 0,
+    accepted_today: 0,
+    rejected_today: 0,
+    success_rate: 0,
+    acceptance_rate: 0,
+    by_channel: {},
+    by_type: {}
+  });
+  const [interventions, setInterventions] = useState([]);
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [streamConnected, setStreamConnected] = useState(false);
+
+  // Fetch initial data
+  useEffect(() => {
+    const fetchInitialData = async () => {
+      try {
+        const [recs, metricsData, recentInterventions] = await Promise.all([
+          fetchInterventionRecommendations(20),
+          fetchInterventionMetrics(),
+          fetchRecentInterventions(50)
+        ]);
+        
+        setRecommendations(recs.recommendations || []);
+        setMetrics(metricsData);
+        setInterventions(recentInterventions || []);
+        
+        // Set first customer as selected if available
+        if (recs.recommendations && recs.recommendations.length > 0) {
+          setSelectedCustomer(recs.recommendations[0]);
+        }
+        
+        setLoading(false);
+      } catch (error) {
+        console.error("Error fetching intervention data:", error);
+        setLoading(false);
+      }
+    };
+
+    fetchInitialData();
+
+    // Set up SSE stream for real-time intervention alerts
+    const eventSource = createInterventionStream(
+      (data) => {
+        if (data && data.length > 0) {
+          setRecommendations(prev => {
+            const newRecs = [...data, ...prev].slice(0, 20);
+            return newRecs;
+          });
+          if (!selectedCustomer) {
+            setSelectedCustomer(data[0]);
+          }
+          setStreamConnected(true);
+        }
+      },
+      (error) => {
+        console.error("Intervention stream error:", error);
+        setStreamConnected(false);
+      }
+    );
+
+    // Poll for metrics every 10 seconds
+    const metricsInterval = setInterval(async () => {
+      try {
+        const metricsData = await fetchInterventionMetrics();
+        setMetrics(metricsData);
+      } catch (error) {
+        console.error("Error fetching metrics:", error);
+      }
+    }, 10000);
+
+    return () => {
+      eventSource.close();
+      clearInterval(metricsInterval);
+    };
+  }, []);
+
+  const handleSendIntervention = async (customerId, interventionType, channel = "SMS") => {
+    try {
+      await sendIntervention({
+        customer_id: customerId,
+        type: interventionType,
+        channel: channel
+      });
+      
+      // Refresh data after sending
+      const [recs, metricsData, recentInterventions] = await Promise.all([
+        fetchInterventionRecommendations(20),
+        fetchInterventionMetrics(),
+        fetchRecentInterventions(50)
+      ]);
+      
+      setRecommendations(recs.recommendations || []);
+      setMetrics(metricsData);
+      setInterventions(recentInterventions || []);
+      
+      // Move to next customer
+      const currentIndex = recommendations.findIndex(r => r.customer_id === customerId);
+      if (currentIndex >= 0 && currentIndex < recommendations.length - 1) {
+        setSelectedCustomer(recommendations[currentIndex + 1]);
+      }
+    } catch (error) {
+      console.error("Error sending intervention:", error);
+    }
+  };
+
+  const getRecommendedOptions = (customer) => {
+    if (!customer || !customer.recommended_interventions) {
+      return interventionOptions;
+    }
+    return customer.recommended_interventions.map((rec, i) => ({
+      title: rec.type,
+      desc: rec.description,
+      impact: rec.impact,
+      priority: rec.priority,
+      variant: i === 0 ? "accent" : "default"
+    }));
+  };
+
+  const formatDate = (timestamp) => {
+    if (!timestamp) return "N/A";
+    const date = new Date(timestamp * 1000);
+    return date.toISOString().split('T')[0];
+  };
+
   return (
     <DashboardLayout>
       <div className="space-y-6">
@@ -36,30 +162,69 @@ const InterventionManagement = () => {
 
         {/* Stats */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard title="Interventions Pending" value="847" subtitle="Awaiting approval" icon={Shield} variant="accent" />
-          <StatCard title="Sent Today" value="1,234" subtitle="Across all channels" icon={Send} variant="default" />
-          <StatCard title="Acceptance Rate" value="64%" subtitle="Last 30 days" icon={TrendingUp} variant="success" />
-          <StatCard title="Success Rate" value="71%" subtitle="Prevented default" icon={CheckCircle} variant="success" />
+          <StatCard 
+            title="Interventions Pending" 
+            value={metrics.pending || metrics.total_sent - metrics.accepted_today - metrics.rejected_today || 0} 
+            subtitle="Awaiting response" 
+            icon={Shield} 
+            variant="accent" 
+          />
+          <StatCard 
+            title="Sent Today" 
+            value={metrics.total_sent || 0} 
+            subtitle="Across all channels" 
+            icon={Send} 
+            variant="default" 
+          />
+          <StatCard 
+            title="Acceptance Rate" 
+            value={`${metrics.acceptance_rate || 0}%`} 
+            subtitle="Last 30 days" 
+            icon={TrendingUp} 
+            variant="success" 
+          />
+          <StatCard 
+            title="Success Rate" 
+            value={`${metrics.success_rate || 0}%`} 
+            subtitle="Prevented default" 
+            icon={CheckCircle} 
+            variant="success" 
+          />
         </div>
 
         {/* Recommended Interventions */}
-        <SectionCard title="Recommended Interventions" subtitle="Sample Customer: C12345">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {interventionOptions.map((opt, i) => (
-              <div
-                key={i}
-                className="rounded-lg border border-border bg-background p-4 hover:border-accent/50 hover:bg-surface-hover transition-all duration-150 cursor-pointer"
-              >
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs text-text-muted font-medium">Option {i + 1}</span>
-                  {i === 0 && <RiskBadge level="success">Recommended</RiskBadge>}
+        <SectionCard 
+          title="Recommended Interventions" 
+          subtitle={selectedCustomer ? `Customer: ${selectedCustomer.customer_id} | Risk: ${(selectedCustomer.risk_score * 100).toFixed(0)}%` : "Loading recommendations..."}
+        >
+          {loading ? (
+            <div className="text-center py-8 text-text-muted">Loading recommendations...</div>
+          ) : recommendations.length === 0 ? (
+            <div className="text-center py-8">
+              <AlertTriangle className="h-12 w-12 text-text-muted mx-auto mb-3" />
+              <p className="text-text-muted">No high-risk alerts requiring intervention</p>
+              <p className="text-xs text-text-muted mt-1">New alerts will appear here in real-time</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              {getRecommendedOptions(selectedCustomer).map((opt, i) => (
+                <div
+                  key={i}
+                  className="rounded-lg border border-border bg-background p-4 hover:border-accent/50 hover:bg-surface-hover transition-all duration-150 cursor-pointer"
+                  onClick={() => selectedCustomer && handleSendIntervention(selectedCustomer.customer_id, opt.title)}
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs text-text-muted font-medium">Option {i + 1}</span>
+                    {i === 0 && <RiskBadge level="success">Recommended</RiskBadge>}
+                    {opt.priority && <RiskBadge level={opt.priority === "Critical" ? "danger" : opt.priority === "High" ? "warning" : "default"}>{opt.priority}</RiskBadge>}
+                  </div>
+                  <h3 className="text-sm font-semibold text-foreground mb-1">{opt.title}</h3>
+                  <p className="text-xs text-text-secondary mb-3">{opt.desc}</p>
+                  <p className="text-xs text-text-muted">Impact: {opt.impact}</p>
                 </div>
-                <h3 className="text-sm font-semibold text-foreground mb-1">{opt.title}</h3>
-                <p className="text-xs text-text-secondary mb-3">{opt.desc}</p>
-                <p className="text-xs text-text-muted">Impact: {opt.impact}</p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </SectionCard>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -79,6 +244,19 @@ const InterventionManagement = () => {
                 </div>
               ))}
             </div>
+            {metrics.by_channel && Object.keys(metrics.by_channel).length > 0 && (
+              <div className="mt-4 pt-4 border-t border-border">
+                <p className="text-xs text-text-muted mb-2">Actual Performance:</p>
+                <div className="space-y-2">
+                  {Object.entries(metrics.by_channel).map(([channel, count]) => (
+                    <div key={channel} className="flex justify-between text-xs">
+                      <span className="text-text-secondary">{channel}</span>
+                      <span className="text-foreground font-medium">{count} sent</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </SectionCard>
 
           {/* Message Preview */}
@@ -95,7 +273,13 @@ const InterventionManagement = () => {
                 <span className="text-xs text-text-muted">Character count: 287 | Segments: 2</span>
                 <div className="flex gap-2">
                   <button className="px-3 py-1.5 text-xs rounded-md border border-accent text-accent hover:bg-accent/10 transition-colors">Edit</button>
-                  <button className="px-3 py-1.5 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors">Send</button>
+                  <button 
+                    className="px-3 py-1.5 text-xs rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+                    onClick={() => selectedCustomer && handleSendIntervention(selectedCustomer.customer_id, "Payment Holiday", "SMS")}
+                    disabled={!selectedCustomer}
+                  >
+                    Send
+                  </button>
                 </div>
               </div>
             </div>
@@ -109,16 +293,18 @@ const InterventionManagement = () => {
         {/* Outcome Tracking Table */}
         <SectionCard title="Intervention Outcome Tracking">
           <DashboardTable headers={["Customer ID", "Intervention", "Channel", "Sent Date", "Response", "Outcome", "Status"]}>
-            {outcomes.map((row) => (
-              <tr key={row.id} className="hover:bg-surface-hover transition-colors">
-                <td className="px-4 py-3 text-sm font-mono text-accent">{row.id}</td>
-                <td className="px-4 py-3 text-sm text-foreground">{row.intervention}</td>
-                <td className="px-4 py-3 text-sm text-text-secondary">{row.channel}</td>
-                <td className="px-4 py-3 text-sm text-text-secondary">{row.date}</td>
-                <td className="px-4 py-3 text-sm text-text-secondary">{row.response}</td>
-                <td className="px-4 py-3 text-sm text-text-secondary">{row.outcome}</td>
+            {(interventions.length > 0 ? interventions : []).map((row, idx) => (
+              <tr key={idx} className="hover:bg-surface-hover transition-colors">
+                <td className="px-4 py-3 text-sm font-mono text-accent">{row.customer_id || "N/A"}</td>
+                <td className="px-4 py-3 text-sm text-foreground">{row.type || row.intervention || "N/A"}</td>
+                <td className="px-4 py-3 text-sm text-text-secondary">{row.channel || "N/A"}</td>
+                <td className="px-4 py-3 text-sm text-text-secondary">{formatDate(row.timestamp)}</td>
+                <td className="px-4 py-3 text-sm text-text-secondary">{row.response || "Pending"}</td>
+                <td className="px-4 py-3 text-sm text-text-secondary">{row.status || "N/A"}</td>
                 <td className="px-4 py-3">
-                  <RiskBadge level={row.status}>{row.status === "success" ? "✓ SUCCESS" : row.status === "pending" ? "PENDING" : "✗ FAILED"}</RiskBadge>
+                  <RiskBadge level={row.response === "Accepted" ? "success" : row.response === "Declined" ? "danger" : "warning"}>
+                    {row.response === "Accepted" ? "✓ SUCCESS" : row.response === "Declined" ? "✗ FAILED" : "PENDING"}
+                  </RiskBadge>
                 </td>
               </tr>
             ))}
@@ -129,24 +315,24 @@ const InterventionManagement = () => {
         <SectionCard title="Intervention Effectiveness" subtitle="30-day summary">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-foreground">847</p>
-              <p className="text-xs text-text-muted mt-1">Awaiting Approval</p>
+              <p className="text-2xl font-semibold text-foreground">{metrics.pending || 0}</p>
+              <p className="text-xs text-text-muted mt-1">Awaiting Response</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-foreground">34,281</p>
+              <p className="text-2xl font-semibold text-foreground">{metrics.total_sent || 0}</p>
               <p className="text-xs text-text-muted mt-1">Total Sent</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-risk-low">21,940</p>
-              <p className="text-xs text-text-muted mt-1">Accepted (64%)</p>
+              <p className="text-2xl font-semibold text-risk-low">{metrics.accepted_today || 0}</p>
+              <p className="text-xs text-text-muted mt-1">Accepted ({metrics.acceptance_rate || 0}%)</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-risk-medium">12,341</p>
-              <p className="text-xs text-text-muted mt-1">Declined (36%)</p>
+              <p className="text-2xl font-semibold text-risk-medium">{metrics.rejected_today || 0}</p>
+              <p className="text-xs text-text-muted mt-1">Declined ({100 - (metrics.acceptance_rate || 0)}%)</p>
             </div>
             <div className="text-center p-3">
-              <p className="text-2xl font-semibold text-accent">15,577</p>
-              <p className="text-xs text-text-muted mt-1">Prevented Default (71%)</p>
+              <p className="text-2xl font-semibold text-accent">{Math.round((metrics.accepted_today || 0) * (metrics.success_rate || 0) / 100) || 0}</p>
+              <p className="text-xs text-text-muted mt-1">Prevented Default ({metrics.success_rate || 0}%)</p>
             </div>
           </div>
         </SectionCard>

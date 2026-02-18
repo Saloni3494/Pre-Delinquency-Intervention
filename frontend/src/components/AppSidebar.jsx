@@ -22,7 +22,7 @@ const navItems = [
   { title: "Customer 360°", url: "/customer", icon: Users },
   { title: "Explainability", url: "/explainability", icon: Lightbulb },
   { title: "Decision Engine", url: "/decision-engine", icon: GitBranch },
-  { title: "Interventions", url: "/intervention", icon: Shield },
+  { title: "AI Interventions", url: "/intervention", icon: Shield },
   { title: "Alert Management", url: "/alerts", icon: AlertTriangle },
   { title: "Model Performance", url: "/model", icon: BarChart3 },
   { title: "Admin & Compliance", url: "/admin", icon: Settings },

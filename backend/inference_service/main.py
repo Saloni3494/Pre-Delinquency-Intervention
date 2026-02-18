@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from contextlib import asynccontextmanager
 import pandas as pd
 import json
 import time
@@ -9,6 +10,8 @@ import asyncio
 import random
 import os
 from datetime import datetime
+import threading
+import requests
 
 from inference_service.feast_client import fetch_customer_features
 from inference_service.model_loader import predict
@@ -27,9 +30,33 @@ app.add_middleware(
 # In-memory storage for real-time data
 transactions_store = deque(maxlen=1000)
 alerts_store = deque(maxlen=100)
+interventions_store = deque(maxlen=500)  # Store sent interventions
+
+# Intervention metrics
+intervention_metrics = {
+    "total_sent": 0,
+    "pending": 0,
+    "accepted_today": 0,
+    "rejected_today": 0,
+    "success_rate": 0,
+    "acceptance_rate": 0,
+    "by_channel": {"SMS": 0, "Email": 0, "Push": 0, "RM Call": 0},
+    "by_type": {"Payment Holiday": 0, "EMI Restructuring": 0, "Interest Reduction": 0, "Soft Reminder": 0}
+}
 
 # Flag to track if sample data has been seeded
 sample_data_seeded = False
+
+
+# Transaction/alert metrics
+metrics = {
+    "total_events": 0,
+    "total_alerts": 0,
+    "events_per_minute": 0,
+    "high_risk_count": 0,
+    "start_time": time.time(),
+    "recent_timestamps": deque(maxlen=60)
+}
 
 
 def seed_realistic_sample_data():
@@ -223,15 +250,8 @@ def _fetch_mlflow_performance():
         "model_version": model_version,
         "run_id": run_id
     }
-metrics = {
-    "total_events": 0,
-    "total_alerts": 0,
-    "events_per_minute": 0,
-    "high_risk_count": 0,
-    "start_time": time.time(),
-    "recent_timestamps": deque(maxlen=60)
-}
 
+# Transaction/alert event type counts
 event_type_counts = {
     "Salary delay detected": 0,
     "Failed auto-debit": 0,
@@ -368,16 +388,54 @@ def get_realtime_metrics():
     current_time = time.time()
     five_minutes_ago = current_time - 300
     recent_events = [t for t in transactions_store if t.get("timestamp", 0) > five_minutes_ago]
+    recent_high_risk_events = [t for t in recent_events if t.get("risk_score", 0) >= 0.6]
+    high_risk_customers = {
+        t.get("customer_id")
+        for t in transactions_store
+        if t.get("customer_id") and t.get("risk_score", 0) >= 0.6
+    }
     
     return {
         "events_per_minute": metrics["events_per_minute"],
-        "risk_threshold_crossed": metrics["high_risk_count"],
+        "risk_threshold_crossed": len(recent_high_risk_events),
         "avg_processing_time": f"{avg_processing_time}ms",
         "alerts_triggered": metrics["total_alerts"],
         "total_events": metrics["total_events"],
-        "high_risk_customers": metrics["high_risk_count"],
+        "high_risk_customers": len(high_risk_customers),
         "event_distribution": dict(event_type_counts),
         "recent_event_count_5min": len(recent_events)
+    }
+
+
+@app.get("/metrics/alerts")
+def get_alert_metrics():
+    """Get Alert Management card metrics from Kafka-ingested transactions/alerts."""
+    current_time = time.time()
+    one_hour_ago = current_time - 3600
+
+    recent_txns = [t for t in transactions_store if t.get("timestamp", 0) >= one_hour_ago]
+
+    critical_count = sum(1 for t in recent_txns if t.get("risk_score", 0) >= 0.8)
+    high_count = sum(1 for t in recent_txns if 0.6 <= t.get("risk_score", 0) < 0.8)
+    medium_count = sum(1 for t in recent_txns if 0.3 <= t.get("risk_score", 0) < 0.6)
+
+    total_recent = len(recent_txns)
+    low_risk_recent = sum(1 for t in recent_txns if t.get("risk_score", 0) < 0.3)
+
+    noise_reduction = 0
+    if total_recent > 0:
+        noise_reduction = round((low_risk_recent / total_recent) * 100)
+
+    return {
+        "critical_count": critical_count,
+        "high_count": high_count,
+        "medium_count": medium_count,
+        "noise_reduction": noise_reduction,
+        "avg_resolution_time": "N/A",
+        "active_alerts": len(alerts_store),
+        "total_alerts": metrics["total_alerts"],
+        "source": "kafka_transactions",
+        "window": "1h"
     }
 
 
@@ -1315,3 +1373,222 @@ def get_training_history():
             "storage_gb": 15.3
         }
     }
+
+
+# ========================
+# INTERVENTION MANAGEMENT ENDPOINTS
+# ========================
+
+def recommend_intervention(risk_score, risk_band, customer_profile=None):
+    """
+    Recommend an intervention based on risk level and customer profile.
+    """
+    interventions = []
+    
+    if risk_band == "HIGH" or risk_score >= 0.7:
+        # High risk - recommend aggressive interventions
+        interventions.append({
+            "type": "Payment Holiday",
+            "description": "Skip next 2 EMI payments",
+            "impact": "High acceptance",
+            "priority": "Critical"
+        })
+        interventions.append({
+            "type": "EMI Restructuring",
+            "description": "Extend tenure by 6 months",
+            "impact": "Medium acceptance",
+            "priority": "High"
+        })
+    elif risk_band == "MEDIUM" or risk_score >= 0.5:
+        # Medium risk - recommend moderate interventions
+        interventions.append({
+            "type": "Interest Reduction",
+            "description": "Reduce rate by 1.5% for 3 months",
+            "impact": "High cost",
+            "priority": "Medium"
+        })
+        interventions.append({
+            "type": "Soft Reminder",
+            "description": "Payment due notification",
+            "impact": "Low intervention",
+            "priority": "Low"
+        })
+    else:
+        # Low risk - just monitoring
+        interventions.append({
+            "type": "Soft Reminder",
+            "description": "Payment due notification",
+            "impact": "Low intervention",
+            "priority": "Low"
+        })
+    
+    return interventions
+
+
+@app.get("/interventions/recommended")
+def get_intervention_recommendations(limit: int = 20):
+    """
+    Get recommended interventions based on high-risk alerts.
+    """
+    # Get high-risk alerts from the store
+    high_risk_alerts = [
+        alert for alert in alerts_store 
+        if alert.get("risk_band") == "HIGH" or alert.get("risk_score", 0) >= 0.7
+    ][:limit]
+    
+    recommendations = []
+    for alert in high_risk_alerts:
+        customer_id = alert.get("customer_id", "Unknown")
+        risk_score = alert.get("risk_score", 0.5)
+        risk_band = alert.get("risk_band", "UNKNOWN")
+        
+        # Get customer profile for personalized recommendations
+        try:
+            customer_data = get_customer_details(customer_id)
+            customer_profile = customer_data.get("customer_profile", {})
+        except:
+            customer_profile = {}
+        
+        # Generate intervention recommendations
+        interventions = recommend_intervention(risk_score, risk_band, customer_profile)
+        
+        recommendations.append({
+            "customer_id": customer_id,
+            "risk_score": risk_score,
+            "risk_band": risk_band,
+            "recommended_interventions": interventions,
+            "alert_timestamp": alert.get("timestamp", time.time()),
+            "status": "pending"
+        })
+    
+    return {
+        "total_recommendations": len(recommendations),
+        "recommendations": recommendations
+    }
+
+
+@app.post("/interventions/send")
+def send_intervention(intervention_data: dict):
+    """
+    Send an intervention to a customer.
+    """
+    customer_id = intervention_data.get("customer_id")
+    intervention_type = intervention_data.get("type")
+    channel = intervention_data.get("channel", "SMS")
+    
+    if not customer_id or not intervention_type:
+        return {"error": "customer_id and type are required"}, 400
+    
+    # Create intervention record
+    intervention = {
+        "customer_id": customer_id,
+        "type": intervention_type,
+        "channel": channel,
+        "timestamp": time.time(),
+        "status": "sent",
+        "response": "pending"
+    }
+    
+    # Store the intervention
+    interventions_store.appendleft(intervention)
+    
+    # Update metrics
+    intervention_metrics["total_sent"] += 1
+    intervention_metrics["pending"] += 1
+    intervention_metrics["by_channel"][channel] = intervention_metrics["by_channel"].get(channel, 0) + 1
+    intervention_metrics["by_type"][intervention_type] = intervention_metrics["by_type"].get(intervention_type, 0) + 1
+    
+    return {
+        "status": "sent",
+        "intervention": intervention
+    }
+
+
+@app.get("/interventions/recent")
+def get_recent_interventions(limit: int = 50):
+    """
+    Get recent interventions (polling endpoint).
+    """
+    return list(interventions_store)[:limit]
+
+
+@app.get("/interventions/metrics")
+def get_intervention_metrics():
+    """
+    Get intervention metrics and statistics.
+    """
+    all_interventions = list(interventions_store)
+    
+    if not all_interventions:
+        # Return default/sample metrics if no interventions
+        return intervention_metrics
+    
+    # Calculate metrics from actual data
+    total = len(all_interventions)
+    pending = sum(1 for i in all_interventions if i.get("response") == "pending")
+    accepted = sum(1 for i in all_interventions if i.get("response") == "Accepted")
+    rejected = sum(1 for i in all_interventions if i.get("response") == "Declined")
+    
+    # Calculate by channel
+    by_channel = {}
+    for i in all_interventions:
+        channel = i.get("channel", "Unknown")
+        by_channel[channel] = by_channel.get(channel, 0) + 1
+    
+    # Calculate by type
+    by_type = {}
+    for i in all_interventions:
+        itype = i.get("type", "Unknown")
+        by_type[itype] = by_type.get(itype, 0) + 1
+    
+    # Calculate rates
+    acceptance_rate = (accepted / total * 100) if total > 0 else 0
+    success_rate = ((accepted + rejected) / total * 100) if total > 0 else 0
+    
+    return {
+        "total_sent": total,
+        "pending": pending,
+        "accepted_today": accepted,
+        "rejected_today": rejected,
+        "success_rate": round(success_rate, 1),
+        "acceptance_rate": round(acceptance_rate, 1),
+        "by_channel": by_channel,
+        "by_type": by_type
+    }
+
+
+@app.get("/stream/interventions")
+def stream_interventions():
+    """
+    Server-Sent Events endpoint for real-time intervention alerts.
+    """
+    async def event_generator():
+        while True:
+            # Get pending interventions (high-risk alerts requiring intervention)
+            high_risk_alerts = [
+                alert for alert in alerts_store 
+                if alert.get("risk_band") == "HIGH" or alert.get("risk_score", 0) >= 0.7
+            ][:10]
+            
+            if high_risk_alerts:
+                interventions_data = []
+                for alert in high_risk_alerts:
+                    customer_id = alert.get("customer_id", "Unknown")
+                    risk_score = alert.get("risk_score", 0.5)
+                    risk_band = alert.get("risk_band", "UNKNOWN")
+                    
+                    interventions = recommend_intervention(risk_score, risk_band)
+                    
+                    interventions_data.append({
+                        "customer_id": customer_id,
+                        "risk_score": risk_score,
+                        "risk_band": risk_band,
+                        "recommended_interventions": interventions,
+                        "timestamp": alert.get("timestamp", time.time())
+                    })
+                
+                yield f"data: {json.dumps(interventions_data)}\n\n"
+            
+            await asyncio.sleep(2)
+    
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
