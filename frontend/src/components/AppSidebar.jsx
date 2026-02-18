@@ -50,7 +50,7 @@ export function AppSidebar() {
       <div className="h-14 flex items-center px-4 border-b border-border">
         {!collapsed && (
           <span className="text-lg font-semibold tracking-tight text-foreground">
-            Barclays
+            BarclayShield AI
           </span>
         )}
         {collapsed && (
