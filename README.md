@@ -1,4 +1,4 @@
-# PreDelinQ AI
+# RiskShield – AI-Powered Pre-Delinquency Intervention Engine
 
 PreDelinQ AI is an end-to-end pre-delinquency intervention platform that combines real-time transaction monitoring, feature-store-backed inference, explainability views, and intervention orchestration to help identify and mitigate customer credit risk early.
 
