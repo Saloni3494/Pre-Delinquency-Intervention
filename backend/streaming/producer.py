@@ -1,14 +1,17 @@
 import json
+import os
 import random
 import time
 from kafka import KafkaProducer
 
+BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+
 producer = KafkaProducer(
-    bootstrap_servers="localhost:9092",
+    bootstrap_servers=BOOTSTRAP_SERVERS,
     value_serializer=lambda v: json.dumps(v).encode("utf-8")
 )
 
-NUM_CUSTOMERS = 200  # 🔥 Increase this
+NUM_CUSTOMERS = int(os.getenv("NUM_CUSTOMERS", "200"))
 
 customer_ids = [f"CUST_{str(i).zfill(5)}" for i in range(NUM_CUSTOMERS)]
 

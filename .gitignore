@@ -33,3 +33,10 @@ mlruns/
 
 # Virtual env
 .venv/
+
+# Keep frontend config JSON files tracked
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/vercel.json
+!frontend/components.json
+!frontend/tsconfig*.json

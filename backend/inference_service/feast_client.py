@@ -1,15 +1,54 @@
-from feast import FeatureStore
-from pathlib import Path
 import json
+import os
+import threading
+from pathlib import Path
 
-# Get absolute path to feature_repo
 BASE_DIR = Path(__file__).resolve().parent.parent
-FEATURE_REPO_PATH = BASE_DIR / "pre_delinquency_feature_store" / "feature_repo"
+DEFAULT_REPO_PATH = BASE_DIR / "pre_delinquency_feature_store" / "feature_repo"
+FEATURE_REPO_PATH = Path(os.getenv("FEAST_REPO_PATH", str(DEFAULT_REPO_PATH)))
 
-store = FeatureStore(repo_path=str(FEATURE_REPO_PATH))
+_store = None
+_store_error = None
+_store_lock = threading.Lock()
+
+
+def _get_store():
+    global _store, _store_error
+    if _store is not None:
+        return _store
+
+    with _store_lock:
+        if _store is not None:
+            return _store
+
+        registry_path = FEATURE_REPO_PATH / "data" / "registry.db"
+        if not registry_path.exists():
+            _store_error = f"Feast registry not found at {registry_path}"
+            raise RuntimeError(_store_error)
+
+        try:
+            from feast import FeatureStore
+
+            _store = FeatureStore(repo_path=str(FEATURE_REPO_PATH))
+            _store_error = None
+            return _store
+        except Exception as exc:
+            _store_error = str(exc)
+            raise RuntimeError(f"Feast FeatureStore unavailable: {_store_error}") from exc
+
+
+def get_feast_status():
+    registry_path = FEATURE_REPO_PATH / "data" / "registry.db"
+    return {
+        "initialized": _store is not None,
+        "repo_path": str(FEATURE_REPO_PATH),
+        "registry_exists": registry_path.exists(),
+        "error": _store_error,
+    }
 
 
 def fetch_customer_features(customer_id: str):
+    store = _get_store()
 
     features = store.get_online_features(
         features=[

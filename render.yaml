@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: riskshield-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    dockerBuildArgs:
+      # Use requirements.txt on a higher-RAM plan when MLflow/Feast/model artifacts are attached
+      REQUIREMENTS_FILE: requirements.lite.txt
+    envVars:
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: SEED_SAMPLE_DATA
+        value: "true"
+      # Set these when connecting a real MLflow server:
+      # - key: MLFLOW_TRACKING_URI
+      #   value: https://your-mlflow-server.example.com
+      # - key: MLFLOW_MODEL_URI
+      #   value: models:/HybridDelinquencyModel/1

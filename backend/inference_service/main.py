@@ -13,16 +13,29 @@ from datetime import datetime
 import threading
 import requests
 
-from inference_service.feast_client import fetch_customer_features
-from inference_service.model_loader import predict
+from inference_service.feast_client import fetch_customer_features, get_feast_status
+from inference_service.model_loader import predict, get_model_status
 from inference_service.decision_engine import apply_threshold
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    seed_enabled = os.getenv("SEED_SAMPLE_DATA", "true").lower() in ("1", "true", "yes")
+    if seed_enabled and not transactions_store:
+        seed_realistic_sample_data()
+    yield
+
+
+app = FastAPI(title="RiskShield Pre-Delinquency Intervention API", lifespan=lifespan)
+
+raw_origins = os.getenv("CORS_ORIGINS", "*").strip()
+allowed_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+allow_credentials = "*" not in allowed_origins
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # For development only
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials=allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -150,15 +163,25 @@ def _fetch_mlflow_performance():
     # Use local SQLite database by default, or environment variable if set
     # Note: __file__ is backend/inference_service/main.py, so we need to go up to backend/
     # Fixed: mlflow.db is in backend/ not backend/inference_service/
-    default_uri = os.path.join(os.path.dirname(os.path.dirname(__file__)), "mlflow.db")
-    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", f"sqlite:///{default_uri}")
+    default_db_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "mlflow.db")
+    env_tracking_uri = os.getenv("MLFLOW_TRACKING_URI")
+    if env_tracking_uri:
+        tracking_uri = env_tracking_uri
+    elif os.path.exists(default_db_path):
+        tracking_uri = f"sqlite:///{default_db_path}"
+    else:
+        return None
     model_name = os.getenv("MLFLOW_MODEL_NAME", "HybridDelinquencyModel")
 
-    mlflow.set_tracking_uri(tracking_uri)
-    client = MlflowClient()
+    try:
+        mlflow.set_tracking_uri(tracking_uri)
+        client = MlflowClient()
 
-    # First, try to find the model in the registry
-    versions = client.search_model_versions(f"name='{model_name}'")
+        # First, try to find the model in the registry
+        versions = client.search_model_versions(f"name='{model_name}'")
+    except Exception as e:
+        print(f"MLflow tracking unavailable at {tracking_uri}: {e}")
+        return None
     
     if versions:
         # Model found in registry
@@ -294,10 +317,27 @@ def add_alert(alert_data):
         metrics["high_risk_count"] += 1
 
 
+@app.get("/health")
+def health_check():
+    """Health check endpoint for hosting platforms and container orchestrators."""
+    feast_status = get_feast_status()
+    model_status = get_model_status()
+    return {
+        "status": "ok",
+        "feast": feast_status,
+        "mlflow": model_status,
+        "transactions_cached": len(transactions_store),
+        "alerts_cached": len(alerts_store),
+    }
+
+
 @app.get("/predict/{customer_id}")
 def predict_customer(customer_id: str):
 
-    features_dict, sequence = fetch_customer_features(customer_id)
+    try:
+        features_dict, sequence = fetch_customer_features(customer_id)
+    except RuntimeError as exc:
+        return {"error": str(exc)}
 
     if not sequence:
         return {"error": "Sequence data not found for customer"}
@@ -364,7 +404,10 @@ def predict_customer(customer_id: str):
     import pandas as pd
     df = pd.DataFrame(final_input)
 
-    prediction = predict(df)
+    try:
+        prediction = predict(df)
+    except RuntimeError as exc:
+        return {"error": str(exc)}
 
     return prediction.to_dict(orient="records")[0]
 
@@ -712,7 +755,10 @@ def get_customer_details(customer_id: str):
     """Get comprehensive customer details including profile, risk score, and recent transactions"""
     
     # Fetch customer features from Feast
-    features_dict, sequence = fetch_customer_features(customer_id)
+    try:
+        features_dict, sequence = fetch_customer_features(customer_id)
+    except RuntimeError as exc:
+        return {"error": str(exc)}
     
     if not sequence and not features_dict.get("age"):
         return {"error": "Customer not found"}
